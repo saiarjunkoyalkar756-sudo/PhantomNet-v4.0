@@ -12,11 +12,13 @@ logger = logging.getLogger(__name__)
 # --- Constants for OS types ---
 OS_WINDOWS = "windows"
 OS_LINUX = "linux"
+OS_TERMUX = "termux"
 OS_UNKNOWN = "unknown"
 
 # --- Global Capability Flags (populated on import) ---
 IS_WINDOWS = False
 IS_LINUX = False
+IS_TERMUX = False
 IS_ROOT = False
 HAS_PCAP = False
 HAS_EBPF = False
@@ -115,6 +117,7 @@ PLATFORM_INFO = _detect_system_capabilities()
 
 IS_WINDOWS = (CURRENT_OS_TYPE == OS_WINDOWS)
 IS_LINUX = (CURRENT_OS_TYPE == OS_LINUX)
+IS_TERMUX = False
 
 HAS_PCAP = PLATFORM_INFO["has_pcap"]
 HAS_EBPF = PLATFORM_INFO["has_ebpf"]
@@ -125,6 +128,10 @@ SAFE_MODE = PLATFORM_INFO["safe_mode"]
 def get_platform_details() -> Dict[str, Any]:
     """Returns a comprehensive dictionary of platform details and capabilities."""
     return PLATFORM_INFO
+
+def get_os() -> str:
+    """Returns the detected OS type."""
+    return CURRENT_OS_TYPE
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
