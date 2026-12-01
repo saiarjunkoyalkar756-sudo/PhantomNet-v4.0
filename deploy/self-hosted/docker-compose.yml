@@ -106,6 +106,7 @@ services:
       ENVIRONMENT: ${PHANTOMNET_ENVIRONMENT:-staging}
       PHANTOMNET_SAFE_MODE: ${PHANTOMNET_SAFE_MODE:-false}
       DATABASE_URL: postgresql+asyncpg://${PHANTOMNET_POSTGRES_USER:-phantomnet}:${PHANTOMNET_POSTGRES_PASSWORD:?Set PostgreSQL password}@postgres:5432/${PHANTOMNET_POSTGRES_DB:-phantomnet}
+      DB_PASSWORD: ${PHANTOMNET_POSTGRES_PASSWORD:?Set PostgreSQL password}
       REDIS_URL: redis://:${PHANTOMNET_REDIS_PASSWORD:?Set Redis password}@redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
       NEO4J_HOST: neo4j
