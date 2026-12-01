@@ -147,7 +147,8 @@ def setup_logging(name: str = "phantomnet_backend", level: str = "INFO"):
     logger.add(
         sys.stderr,
         level="ERROR",
-        format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+        format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} - {message}",
+        colorize=False,
         colorize=True
     )
     
