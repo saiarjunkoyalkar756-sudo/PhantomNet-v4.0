@@ -1,3 +1,4 @@
+python-json-logger
 fastapi==0.109.1
 uvicorn==0.27.0
 SQLAlchemy==2.0.28
