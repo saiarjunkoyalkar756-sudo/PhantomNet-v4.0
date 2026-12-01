@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # 2. Copy the shared library and the service code
 # This requires the Docker build context to be set to the Project Root (.)
 COPY backend_api/shared ./backend_api/shared
+COPY backend_api/log_parsers ./backend_api/log_parsers
 COPY backend_api/gateway_service ./backend_api/gateway_service
 
 # 3. Create a bridge hook to handle the package structure
