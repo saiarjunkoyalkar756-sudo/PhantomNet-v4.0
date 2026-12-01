@@ -257,7 +257,7 @@ def create_phantom_service(
     async def global_exception_handler(request: Request, exc: Exception):
         import traceback
         traceback.print_exc()
-        logger.error(f"Unhandled exception in {name}: {exc}", exc_info=True)
+        logger.opt(exception=exc).error("Unhandled exception in {}: {}", name, str(exc))
         return error_response(
             code="INTERNAL_SERVER_ERROR",
             message="Critical service failure. Incident logged.",
