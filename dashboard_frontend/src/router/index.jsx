@@ -6,6 +6,7 @@ import AdminRoute from './AdminRoute';
 import Layout from '../components/shared/Layout';
 
 const Dashboard = lazy(() => import('../pages/Dashboard'));
+const AlertsPage = lazy(() => import('../pages/AlertsPage'));
 const LoginPage = lazy(() => import('../pages/Login'));
 const RegisterPage = lazy(() => import('../pages/RegisterPage'));
 const MFAChallengePage = lazy(() => import('../pages/MFAChallengePage'));
@@ -36,238 +37,58 @@ const ForensicsPage = lazy(() => import('../pages/ForensicsPage'));
 const AttackGraphPage = lazy(() => import('../pages/AttackGraphPage'));
 
 const router = createBrowserRouter([
-  {
-    path: '/login',
-    element: <LoginPage />,
-  },
-  {
-    path: '/register',
-    element: <RegisterPage />,
-  },
-  {
-    path: '/mfa-challenge',
-    element: <MFAChallengePage />,
-  },
-  {
-    path: '/forgot-password',
-    element: <ForgotPasswordPage />,
-  },
+  { path: '/login', element: <LoginPage /> },
+  { path: '/register', element: <RegisterPage /> },
+  { path: '/mfa-challenge', element: <MFAChallengePage /> },
+  { path: '/forgot-password', element: <ForgotPasswordPage /> },
   {
     path: '/',
-    element: <Layout />,
+    element: (
+      <ProtectedRoute>
+        <Layout />
+      </ProtectedRoute>
+    ),
     children: [
-      {
-        index: true,
-        element: <Navigate to="/dashboard" replace />,
-      },
-      {
-        path: 'dashboard',
-        element: (
-          <ProtectedRoute>
-            <Dashboard />
-          </ProtectedRoute>
-        ),
-      },
+      { index: true, element: <Navigate to="/dashboard" replace /> },
+      { path: 'dashboard', element: <Dashboard /> },
+      { path: 'alerts', element: <AlertsPage /> },
       {
         path: 'admin/dashboard',
         element: (
-          <ProtectedRoute>
-            <AdminRoute>
-              <AdminDashboard />
-            </AdminRoute>
-          </ProtectedRoute>
+          <AdminRoute>
+            <AdminDashboard />
+          </AdminRoute>
         ),
       },
-      {
-        path: 'events',
-        element: (
-          <ProtectedRoute>
-            <EventStreamViewer />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'agents',
-        element: (
-          <ProtectedRoute>
-            <AgentsManagementPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'threat-graph',
-        element: (
-          <ProtectedRoute>
-            <ThreatGraphIntelligencePage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'threat-hunting',
-        element: (
-          <ProtectedRoute>
-            <ThreatHuntingPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'graph-investigation',
-        element: (
-          <ProtectedRoute>
-            <GraphInvestigationPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'vulnerability-scanner',
-        element: (
-          <ProtectedRoute>
-            <VulnerabilityScannerPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'cloud-security',
-        element: (
-          <ProtectedRoute>
-            <CloudSecurityPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'siem-integration',
-        element: (
-          <ProtectedRoute>
-            <SiemIntegrationPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'sandbox',
-        element: (
-          <ProtectedRoute>
-            <SandboxPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'case-management',
-        element: (
-          <ProtectedRoute>
-            <CaseManagementPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'compliance-reporting',
-        element: (
-          <ProtectedRoute>
-            <ComplianceReportingPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'self-healing',
-        element: (
-          <ProtectedRoute>
-            <SelfHealingConsolePage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'ai-decision-log',
-        element: (
-          <ProtectedRoute>
-            <AIDecisionLogPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'intel',
-        element: (
-          <ProtectedRoute>
-            <ThreatIntelOSINTPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'marketplace',
-        element: (
-          <ProtectedRoute>
-            <Marketplace />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'logs',
-        element: (
-          <ProtectedRoute>
-            <LogViewer />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'settings',
-        element: (
-          <ProtectedRoute>
-            <ConfigurationSettingsPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'soar',
-        element: (
-          <ProtectedRoute>
-            <SOARPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'vulnerability-management',
-        element: (
-          <ProtectedRoute>
-            <VulnerabilityManagementPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'siem',
-        element: (
-          <ProtectedRoute>
-            <SIEMPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'compliance',
-        element: (
-          <ProtectedRoute>
-            <CompliancePage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'forensics',
-        element: (
-          <ProtectedRoute>
-            <ForensicsPage />
-          </ProtectedRoute>
-        ),
-      },
-      {
-        path: 'attack-graph',
-        element: (
-          <ProtectedRoute>
-            <AttackGraphPage />
-          </ProtectedRoute>
-        ),
-      },
+      { path: 'events', element: <EventStreamViewer /> },
+      { path: 'agents', element: <AgentsManagementPage /> },
+      { path: 'threat-graph', element: <ThreatGraphIntelligencePage /> },
+      { path: 'threat-intel', element: <ThreatIntelOSINTPage /> },
+      { path: 'threat-hunting', element: <ThreatHuntingPage /> },
+      { path: 'graph-investigation', element: <GraphInvestigationPage /> },
+      { path: 'vulnerability-scanner', element: <VulnerabilityScannerPage /> },
+      { path: 'cloud-security', element: <CloudSecurityPage /> },
+      { path: 'siem-integration', element: <SiemIntegrationPage /> },
+      { path: 'sandbox', element: <SandboxPage /> },
+      { path: 'self-healing', element: <SelfHealingConsolePage /> },
+      { path: 'ai-decision-log', element: <AIDecisionLogPage /> },
+      { path: 'marketplace', element: <Marketplace /> },
+      { path: 'logs', element: <LogViewer /> },
+      { path: 'settings', element: <ConfigurationSettingsPage /> },
+      { path: 'case-management', element: <CaseManagementPage /> },
+      { path: 'compliance-reporting', element: <ComplianceReportingPage /> },
+      { path: 'soar', element: <SOARPage /> },
+      { path: 'vulnerabilities', element: <VulnerabilityManagementPage /> },
+      { path: 'siem', element: <SIEMPage /> },
+      { path: 'compliance', element: <CompliancePage /> },
+      { path: 'forensics', element: <ForensicsPage /> },
+      { path: 'attack-graph', element: <AttackGraphPage /> },
     ],
   },
 ]);
 
 const AppRouter = () => (
-  <Suspense fallback={<div className="min-h-screen bg-background" aria-label="Loading dashboard" />}>
+  <Suspense fallback={<div className="min-h-screen bg-[var(--soc-canvas)]" aria-label="Loading dashboard" />}>
     <RouterProvider router={router} />
   </Suspense>
 );
