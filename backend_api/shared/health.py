@@ -74,6 +74,7 @@ async def check_kafka_health() -> Dict[str, Any]:
     def _check() -> None:
         consumer = KafkaConsumer(
             bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
+            session_timeout_ms=1_500,
             request_timeout_ms=2_000,
             api_version_auto_timeout_ms=2_000,
         )
