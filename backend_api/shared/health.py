@@ -86,6 +86,7 @@ async def check_kafka_health() -> Dict[str, Any]:
         return {"status": "healthy"}
     except Exception as exc:
         if type(exc).__name__ == "KafkaConfigurationError":
+            import os
             import socket
             bootstrap = str(os.getenv("KAFKA_BOOTSTRAP_SERVERS") or settings.KAFKA_BOOTSTRAP_SERVERS or "redpanda:9092").split(",")[0].strip()
             host, _, port_str = bootstrap.partition(":")
