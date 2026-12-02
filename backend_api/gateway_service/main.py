@@ -105,6 +105,7 @@ from pydantic import BaseModel, Field, field_validator  # Import BaseModel, Fiel
 import redis  # Import redis
 from backend_api.gateway_service.websocket_manager import manager # Import the WebSocket manager
 from backend_api.iam_service.policy import require_capability
+from backend_api.soar_engine.governed_api import router as governed_soar_router
 from backend_api.gateway_service.api_ecosystem import (
     router as api_ecosystem_router,
 )  # Import api_ecosystem_router
@@ -689,6 +690,9 @@ async def gateway_dashboard_summary(
         }
     finally:
         db.close()
+
+
+app.include_router(governed_soar_router, prefix="/api/soar")
 
 
 @app.get("/api/alerts")
