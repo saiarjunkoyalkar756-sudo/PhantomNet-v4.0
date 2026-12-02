@@ -629,6 +629,34 @@ async def gateway_dashboard_summary(time_range: str = "1W"):
                     for k, v in sorted(mitre_counts.items(), key=lambda x: x[1], reverse=True)
                 ],
                 "recent_alerts": recent_alerts,
+                "total_alerts": active_alerts,
+                "severity_counts": {
+                    "critical": sev_counts.get("CRITICAL", 0),
+                    "high": sev_counts.get("HIGH", 0),
+                    "medium": sev_counts.get("MEDIUM", 0),
+                    "low": sev_counts.get("LOW", 0),
+                    "info": sev_counts.get("INFO", 0),
+                },
+                "mean_response_time": None,
+                "volume_trend": [
+                    {
+                        "label": d,
+                        "critical": 0,
+                        "high": 0,
+                        "medium": day_buckets[d],
+                        "low": 0,
+                    }
+                    for d in day_names
+                ],
+                "weekly_heatmap": [{"day": d, "count": day_buckets[d]} for d in day_names],
+                "platform_health": [
+                    {"name": "gateway", "status": "healthy"},
+                    {"name": "postgres", "status": "healthy"},
+                ],
+                "mitre_coverage": [
+                    {"id": k, "tactic": k, "count": v}
+                    for k, v in sorted(mitre_counts.items(), key=lambda x: x[1], reverse=True)
+                ],
             },
         }
     finally:
@@ -637,10 +665,13 @@ async def gateway_dashboard_summary(time_range: str = "1W"):
 
 @app.get("/api/alerts")
 @app.get("/alerts")
-async def list_gateway_alerts():
+async def list_gateway_alerts(tenant_id: Optional[str] = None):
     db = SessionLocal()
     try:
-        alerts = db.query(Alert).order_by(Alert.timestamp.desc()).limit(100).all()
+        query = db.query(Alert)
+        if tenant_id:
+            query = query.filter(Alert.tenant_id == tenant_id)
+        alerts = query.order_by(Alert.timestamp.desc()).limit(100).all()
         return {
             "success": True,
             "data": [
@@ -650,6 +681,9 @@ async def list_gateway_alerts():
                     "severity": a.severity,
                     "timestamp": a.timestamp.isoformat() if a.timestamp else None,
                     "event_data": a.event_data or {},
+                    "tenant_id": getattr(a, "tenant_id", None) or "default",
+                    "status": (a.event_data or {}).get("action_taken") or "open",
+                    "decision_trace": (a.event_data or {}).get("decision_trace") or None,
                 }
                 for a in alerts
             ],
