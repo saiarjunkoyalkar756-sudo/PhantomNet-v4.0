@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import Cookies from 'js-cookie';
+import { RefreshCw } from 'lucide-react';
 import { fetchHuntDashboardSummary } from '@/services/threatHunting.service';
 import { fetchContainmentRequests } from '@/services/governedResponse.service';
 import KpiStrip from '@/features/dashboard/KpiStrip';
@@ -122,21 +124,46 @@ const Dashboard = () => {
   }, [loadSummary, loadRequests]);
 
   return (
-    <div className="soc-page soc-grid space-y-6">
-      <div className="flex items-center justify-end">
-        <span
-          className="inline-flex items-center gap-2 rounded-full border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 py-1 text-xs font-medium text-[var(--soc-muted)]"
-          aria-live="polite"
-        >
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22 }}
+      className="soc-page soc-grid space-y-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="soc-eyebrow">Command center</p>
+          <h1 className="mt-0.5 text-xl font-bold tracking-tight text-[var(--soc-text)]">
+            Security operations overview
+          </h1>
+        </div>
+        <div className="flex items-center gap-2.5">
           <span
-            className="h-2 w-2 rounded-full"
-            style={{
-              backgroundColor:
-                liveStatus === 'live' ? 'var(--soc-sev-ok)' : 'var(--soc-sev-medium)',
+            className="inline-flex items-center gap-2 rounded-full border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 py-1.5 text-xs font-medium text-[var(--soc-muted)]"
+            aria-live="polite"
+          >
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{
+                backgroundColor:
+                  liveStatus === 'live' ? 'var(--soc-sev-ok)' : 'var(--soc-sev-medium)',
+              }}
+            />
+            {liveStatus === 'live' ? 'Live feed' : 'Reconnecting (polling)'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              loadSummary();
+              loadRequests();
             }}
-          />
-          {liveStatus === 'live' ? 'Live feed' : 'Reconnecting (polling)'}
-        </span>
+            disabled={summaryLoading}
+            className="soc-focus inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 text-xs font-medium text-[var(--soc-text)] transition hover:bg-[var(--soc-panel-hover)]"
+          >
+            <RefreshCw size={13} className={summaryLoading ? 'animate-spin' : ''} />
+            Sync
+          </button>
+        </div>
       </div>
 
       {/* 1. KPI strip */}
@@ -148,34 +175,38 @@ const Dashboard = () => {
         onRetry={loadSummary}
       />
 
-      {/* 2. Needs a decision */}
-      <NeedsDecisionPanel
-        requests={pendingRequests}
-        loading={requestsLoading}
-        error={requestsError}
-        onRetry={loadRequests}
-      />
-
-      {/* 3. Alert volume trend (lazy-loaded Recharts) */}
-      <Suspense
-        fallback={
-          <div className="soc-card p-5">
-            <WidgetSkeleton rows={4} />
-          </div>
-        }
-      >
-        <AlertVolumeTrend
-          data={summary?.volume_trend || summary?.alert_trend || []}
-          timeRange={timeRange}
-          onTimeRangeChange={setTimeRange}
-          loading={summaryLoading}
-          error={summaryError}
-          onRetry={loadSummary}
-        />
-      </Suspense>
+      {/* 2. Alert volume trend & 3. Needs a decision */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="xl:col-span-8">
+          <Suspense
+            fallback={
+              <div className="soc-card p-5">
+                <WidgetSkeleton rows={4} />
+              </div>
+            }
+          >
+            <AlertVolumeTrend
+              data={summary?.volume_trend || summary?.alert_trend || []}
+              timeRange={timeRange}
+              onTimeRangeChange={setTimeRange}
+              loading={summaryLoading}
+              error={summaryError}
+              onRetry={loadSummary}
+            />
+          </Suspense>
+        </div>
+        <div className="xl:col-span-4">
+          <NeedsDecisionPanel
+            requests={pendingRequests}
+            loading={requestsLoading}
+            error={requestsError}
+            onRetry={loadRequests}
+          />
+        </div>
+      </div>
 
       {/* 4. Severity mix & 5. Weekly activity heatmap */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <SeverityMixCard
           severityCounts={summary?.severity_counts}
           loading={summaryLoading}
@@ -191,7 +222,7 @@ const Dashboard = () => {
       </div>
 
       {/* 6. Platform health & Real ATT&CK coverage */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <PlatformHealthCard
           services={summary?.platform_health || summary?.services}
           loading={summaryLoading}
@@ -213,7 +244,7 @@ const Dashboard = () => {
         error={summaryError}
         onRetry={loadSummary}
       />
-    </div>
+    </motion.div>
   );
 };
 
