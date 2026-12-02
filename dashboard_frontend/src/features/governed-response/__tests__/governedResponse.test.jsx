@@ -153,6 +153,7 @@ import SeverityMixCard from '@/features/dashboard/SeverityMixCard';
 import WeeklyHeatmapCard from '@/features/dashboard/WeeklyHeatmapCard';
 import PlatformHealthCard from '@/features/dashboard/PlatformHealthCard';
 import MitreCoverageCard from '@/features/dashboard/MitreCoverageCard';
+import RetiredFeature from '@/components/shared/RetiredFeature';
 import summaryFixture from '@/test/fixtures/dashboard-summary.json';
 
 describe('Dashboard summary fixture contract', () => {
@@ -171,5 +172,22 @@ describe('Dashboard summary fixture contract', () => {
     expect(screen.queryByText('No weekly heatmap data')).not.toBeInTheDocument();
     expect(screen.queryByText('No service telemetry reported')).not.toBeInTheDocument();
     expect(screen.queryByText("Coverage data isn't available yet")).not.toBeInTheDocument();
+  });
+});
+
+describe('RetiredFeature', () => {
+  it('renders 410 explanation and replacement link', () => {
+    render(
+      <MemoryRouter>
+        <RetiredFeature
+          featureName="Cases"
+          message="Cases are not yet available; use Governed response."
+          replacementTo="/soar"
+          replacementLabel="Governed response"
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Cases is retired (410)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Use Governed response/i })).toHaveAttribute('href', '/soar');
   });
 });

@@ -19,3 +19,14 @@
 | `POST` | `/api/soar/governed-containment/requests/{id}/execute` | `require_capability("response:approve")` | `response:approve` | Token (`current_user.tenant_id`) | Yes | `backend_api/soar_engine/governed_api.py:535` |
 | `POST` | `/api/soar/governed-containment/requests/{id}/rollback` | `require_capability("response:approve")` | `response:approve` | Token (`current_user.tenant_id`) | Yes | `backend_api/soar_engine/governed_api.py:550` |
 | `GET` | `/api/soar/governed-containment/audit/verify` | `require_capability("audit:read")` | `audit:read` | Token (`current_user.tenant_id`) | No | `backend_api/soar_engine/governed_api.py:577` |
+
+## Enforcement Paths
+| Component / Route | Auth | Tenant Check | Approval Check | Audit Record | Reachable via Gateway | Location |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `POST /api/alerts/{alert_id}/block` | `require_capability("response:request")` | Token (`current_user.tenant_id`) | Creates `"requested"` containment | Yes (`containment.requested`) | Yes | `backend_api/gateway_service/main.py:786` |
+| `POST /alerts/blacklisted` | None | None | None | No | Mounted via `routes/alerts.py` | `backend_api/routes/alerts.py:53` |
+| `soar_engine/app.py` | Retired (`410`) | N/A | N/A | N/A | No | `backend_api/soar_engine/app.py:40` |
+| `auto_response_engine/main.py` | Retired (`410`) | N/A | N/A | N/A | No | `backend_api/auto_response_engine/main.py:28` |
+| `microsegmentation_service/main.py` | Retired (`410`) | N/A | N/A | N/A | No | `backend_api/microsegmentation_service/main.py:25` |
+| `honeypot_service/main.py` | Retired (`410`) | N/A | N/A | N/A | No | `backend_api/honeypot_service/main.py:30` |
+| `gateway_service/agent_api.py` | Retired (`410`) | N/A | N/A | N/A | No | `backend_api/gateway_service/agent_api.py:19` |

@@ -262,7 +262,9 @@ def test_ws_alerts_route_first_message_auth(monkeypatch):
         algorithm=ALGORITHM,
     )
     with client.websocket_connect("/ws/alerts") as ws:
+        import time
         ws.send_json({"type": "auth", "token": valid})
+        time.sleep(0.05)
         assert gateway_main._ws_alert_clients
 
 
@@ -272,6 +274,53 @@ def test_ws_pending_connection_cap_returns_1013(monkeypatch):
     with pytest.raises(Exception):
         with client.websocket_connect("/ws/alerts"):
             pass
+
+
+def test_block_alert_source_ip_requires_response_request_capability():
+    from backend_api.iam_service.policy import authorize
+    assert authorize("viewer", "response:request").allowed is False
+    assert authorize("analyst", "response:request").allowed is True
+
+
+def test_block_alert_source_ip_creates_governed_request_without_blacklisting(monkeypatch):
+    tenant_a_user = SimpleNamespace(id=1, tenant_id="tenant-a", username="alice", role="analyst")
+    alert_a = SimpleNamespace(
+        alert_id="ALT-A1",
+        alert_name="SQLi",
+        severity="HIGH",
+        timestamp=None,
+        event_data={"source_ip": "10.0.0.99"},
+        tenant_id="tenant-a",
+    )
+    fake_sess = _FakeSession([alert_a])
+    monkeypatch.setattr(gateway_main, "SessionLocal", lambda: fake_sess)
+
+    created_reqs = []
+
+    class _FakeSvc:
+        async def create_request(self, req):
+            created_reqs.append(req)
+            return req, True
+
+    import backend_api.soar_engine.governed_containment as gc
+    monkeypatch.setattr(gc, "GovernedContainmentService", lambda: _FakeSvc())
+
+    res = asyncio.run(gateway_main.block_alert_source_ip("ALT-A1", current_user=tenant_a_user))
+    assert res["success"] is True
+    assert res["data"]["status"] == "requested"
+    assert res["data"]["target"] == "10.0.0.99"
+    assert len(created_reqs) == 1
+    assert created_reqs[0].action == "block_indicator"
+    assert created_reqs[0].parameters["alert_id"] == "ALT-A1"
+
+
+def test_block_alert_source_ip_tenant_isolation_404(monkeypatch):
+    from fastapi import HTTPException
+    tenant_a_user = SimpleNamespace(id=1, tenant_id="tenant-a", username="alice", role="analyst")
+    monkeypatch.setattr(gateway_main, "SessionLocal", lambda: _FakeSession([]))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(gateway_main.block_alert_source_ip("ALT-B1", current_user=tenant_a_user))
+    assert exc.value.status_code == 404
 
 
 def test_ws_broadcast_tenant_isolation_and_record_alert(monkeypatch):
