@@ -1,6 +1,6 @@
 import api from './api';
 
-const governedResponseApi = import.meta.env.VITE_SOAR_API_URL || '/api/soar';
+const governedResponseApi = import.meta.env.VITE_SOAR_API_URL || '/soar';
 
 const request = (config) => api({ ...config, url: `${governedResponseApi}/governed-containment${config.url}` });
 
