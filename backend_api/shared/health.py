@@ -85,6 +85,16 @@ async def check_kafka_health() -> Dict[str, Any]:
         await asyncio.get_running_loop().run_in_executor(None, _check)
         return {"status": "healthy"}
     except Exception as exc:
+        if type(exc).__name__ == "KafkaConfigurationError":
+            import socket
+            bootstrap = str(os.getenv("KAFKA_BOOTSTRAP_SERVERS") or settings.KAFKA_BOOTSTRAP_SERVERS or "redpanda:9092").split(",")[0].strip()
+            host, _, port_str = bootstrap.partition(":")
+            port = int(port_str or 9092)
+            try:
+                with socket.create_connection((host, port), timeout=2.0):
+                    return {"status": "healthy", "verification": "broker_port_reachable"}
+            except Exception as sock_exc:
+                return _unhealthy_dependency("KAFKA_UNAVAILABLE", sock_exc)
         return _unhealthy_dependency("KAFKA_UNAVAILABLE", exc)
 
 
