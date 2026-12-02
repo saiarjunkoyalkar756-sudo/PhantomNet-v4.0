@@ -1,3 +1,4 @@
+# pyrefly: ignore[missing-import]
 from fastapi import (
     FastAPI,
     WebSocket,
@@ -784,28 +785,51 @@ async def ws_alerts_endpoint(websocket: WebSocket):
 
 @app.post("/api/alerts/{alert_id}/block")
 @app.post("/alerts/{alert_id}/block")
-async def block_alert_source_ip(alert_id: str):
-    """Block the source IP associated with an alert in blacklisted_ips."""
+async def block_alert_source_ip(
+    alert_id: str,
+    current_user: User = Depends(require_capability("response:request")),
+):
+    """Create a governed containment request to block the alert's source IP (no direct enforcement)."""
+    from backend_api.soar_engine.governed_containment import GovernedContainmentService
+    from phantomnet_core.contracts import ContainmentRequest
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     db = SessionLocal()
     try:
-        alert = db.query(Alert).filter(Alert.alert_id == alert_id).first()
+        query = db.query(Alert).filter(Alert.alert_id == alert_id)
+        if hasattr(Alert, "tenant_id"):
+            query = query.filter(Alert.tenant_id == tenant_id)
+        alert = query.first()
         if not alert:
             raise HTTPException(status_code=404, detail="Alert not found")
         ed = dict(alert.event_data or {})
         source_ip = ed.get("source_ip")
         if not source_ip or source_ip == "unknown":
             raise HTTPException(status_code=400, detail="No valid source IP on alert")
-
-        existing = db.query(BlacklistedIP).filter(BlacklistedIP.ip_address == source_ip).first()
-        if not existing:
-            db.add(BlacklistedIP(
-                ip_address=source_ip,
-                reason=f"Blocked from {alert.alert_name} ({alert_id})",
-                timestamp=datetime.utcnow(),
-            ))
-        ed["action_taken"] = "IP_BLACKLISTED"
-        alert.event_data = ed
-        db.commit()
-        return {"success": True, "data": {"alert_id": alert_id, "blocked_ip": source_ip, "status": "IP_BLACKLISTED"}}
     finally:
         db.close()
+
+    svc = GovernedContainmentService()
+    req = ContainmentRequest(
+        request_id=f"req-{uuid4().hex[:12]}",
+        tenant_id=tenant_id,
+        action="block_indicator",
+        target=source_ip,
+        requested_by=getattr(current_user, "username", None) or getattr(current_user, "email", "analyst"),
+        requested_at=datetime.utcnow(),
+        status="requested",
+        idempotency_key=f"block-{alert_id}-{uuid4().hex[:8]}",
+        parameters={"alert_id": alert_id},
+        requires_approval=True,
+        automatic_enforcement=False,
+    )
+    stored, _ = await svc.create_request(req)
+    return {
+        "success": True,
+        "data": {
+            "alert_id": alert_id,
+            "target": source_ip,
+            "request_id": stored.request_id,
+            "status": stored.status,
+        },
+    }
