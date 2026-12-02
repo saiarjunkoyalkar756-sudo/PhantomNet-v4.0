@@ -48,6 +48,7 @@ const makeIdempotencyKey = () => window.crypto.randomUUID();
 
 const SOARPage = () => {
   const [searchParams] = useSearchParams();
+  const alertIdParam = searchParams.get('alert_id') || '';
   const [requests, setRequests] = useState([]);
   const [policies, setPolicies] = useState([]);
   const [selectedRequestId, setSelectedRequestId] = useState('');
@@ -57,7 +58,7 @@ const SOARPage = () => {
   const [isAuditLoading, setIsAuditLoading] = useState(false);
 
   const [action, setAction] = useState('isolate_endpoint');
-  const [target, setTarget] = useState(() => searchParams.get('alert_id') || '');
+  const [target, setTarget] = useState('');
   const [assetId, setAssetId] = useState('');
   const [playbookId, setPlaybookId] = useState('');
   const [wazuhAgentId, setWazuhAgentId] = useState('');
@@ -231,6 +232,21 @@ const SOARPage = () => {
         >
           <CircleAlert size={18} className="mt-0.5 shrink-0" />
           <p>{error}</p>
+        </div>
+      )}
+
+      {alertIdParam && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--soc-sev-low-border)] bg-[var(--soc-sev-low-bg)] px-4 py-3 text-xs text-[var(--soc-text)]"
+          role="status"
+        >
+          <span>
+            You are requesting containment for:{' '}
+            <strong className="soc-mono text-[var(--soc-teal)]">{alertIdParam}</strong>
+          </span>
+          <span className="text-[var(--soc-muted)]">
+            Confirm the scoped target below before submitting.
+          </span>
         </div>
       )}
 
