@@ -721,6 +721,8 @@ async def list_gateway_alerts(current_user: User = Depends(require_capability("a
 
 
 _ws_alert_clients: dict[WebSocket, str] = {}
+_ws_pending_count = 0
+WS_MAX_PENDING = int(os.getenv("WS_MAX_PENDING", "50"))
 
 
 async def broadcast_tenant_alert(tenant_id: str, alert_payload: dict):
@@ -739,14 +741,23 @@ async def broadcast_tenant_alert(tenant_id: str, alert_payload: dict):
 
 @app.websocket("/ws/alerts")
 async def ws_alerts_endpoint(websocket: WebSocket):
+    global _ws_pending_count
     import jwt
     from backend_api.iam_service.auth_methods import ALGORITHM, SECRET_KEY
+
+    if _ws_pending_count >= WS_MAX_PENDING:
+        await websocket.close(code=1013)
+        return
+
+    _ws_pending_count += 1
     await websocket.accept()
     try:
         auth_msg = await asyncio.wait_for(websocket.receive_json(), timeout=5.0)
     except Exception:
+        _ws_pending_count = max(0, _ws_pending_count - 1)
         await websocket.close(code=4001)
         return
+    _ws_pending_count = max(0, _ws_pending_count - 1)
 
     if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or not auth_msg.get("token"):
         await websocket.close(code=4001)
@@ -754,7 +765,11 @@ async def ws_alerts_endpoint(websocket: WebSocket):
 
     try:
         payload = jwt.decode(auth_msg["token"], SECRET_KEY, algorithms=[ALGORITHM])
-        tenant_id = str(payload.get("tenant_id") or "default")
+        raw_tenant = payload.get("tenant_id")
+        if not raw_tenant:
+            await websocket.close(code=4001)
+            return
+        tenant_id = str(raw_tenant)
     except Exception:
         await websocket.close(code=4001)
         return

@@ -14,6 +14,7 @@
 
 ## Scripts
 ```bash
+npm run test    # Vitest unit & contract tests (run backend pytest first in CI to refresh fixtures)
 npm run lint    # ESLint across src/
 npm run build   # Production Vite build (dist/)
 ```

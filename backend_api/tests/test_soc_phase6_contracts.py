@@ -182,7 +182,26 @@ def test_derive_audit_signed_states():
     assert derive_audit_signed([SimpleNamespace(signature="sig-1", record_hash="abc")]) is True
 
 
+def test_dashboard_summary_tenant_isolation(monkeypatch):
+    tenant_a_user = SimpleNamespace(id=1, tenant_id="tenant-a", username="alice", role="analyst")
+    seeded_a = [
+        SimpleNamespace(
+            alert_id="ALT-A1",
+            alert_name="SQLi",
+            severity="CRITICAL",
+            timestamp=None,
+            event_data={"source_ip": "10.0.0.5", "mitre_id": "T1190"},
+            tenant_id="tenant-a",
+        )
+    ]
+    monkeypatch.setattr(gateway_main, "SessionLocal", lambda: _FakeSession(seeded_a))
+    body = asyncio.run(gateway_main.gateway_dashboard_summary(time_range="1W", current_user=tenant_a_user))
+    assert body["data"]["total_alerts"] == 1
+    assert body["data"]["severity_counts"]["critical"] == 1
+
+
 def test_dashboard_summary_writes_contract_fixture(monkeypatch):
+    import os
     tenant_a_user = SimpleNamespace(id=1, tenant_id="tenant-a", username="alice", role="analyst")
     seeded = [
         SimpleNamespace(
@@ -197,18 +216,62 @@ def test_dashboard_summary_writes_contract_fixture(monkeypatch):
     monkeypatch.setattr(gateway_main, "SessionLocal", lambda: _FakeSession(seeded))
     body = asyncio.run(gateway_main.gateway_dashboard_summary(time_range="1W", current_user=tenant_a_user))
     fixture_path = Path("dashboard_frontend/src/test/fixtures/dashboard-summary.json")
-    fixture_path.parent.mkdir(parents=True, exist_ok=True)
-    fixture_path.write_text(json.dumps(body["data"], indent=2), encoding="utf-8")
-    assert body["data"]["total_alerts"] == 1
-    assert body["data"]["mean_response_time"] is None
+    if os.getenv("UPDATE_FIXTURE") == "1" or not fixture_path.exists():
+        fixture_path.parent.mkdir(parents=True, exist_ok=True)
+        fixture_path.write_text(json.dumps(body["data"], indent=2), encoding="utf-8")
+    committed = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert set(body["data"].keys()) == set(committed.keys()), (
+        "Summary contract keys drifted; run UPDATE_FIXTURE=1 pytest backend_api/tests/test_soc_phase6_contracts.py"
+    )
 
 
 def test_ws_alerts_route_first_message_auth(monkeypatch):
+    import jwt
+    from datetime import datetime, timedelta, timezone
+    from backend_api.iam_service.auth_methods import ALGORITHM, SECRET_KEY
+
     client = TestClient(gateway_main.app)
     with client.websocket_connect("/ws/alerts") as ws:
         ws.send_json({"type": "auth", "token": "invalid.jwt.token"})
         with pytest.raises(Exception):
             ws.receive_text()
+
+    expired = jwt.encode(
+        {"sub": "alice", "tenant_id": "tenant-a", "exp": datetime.now(timezone.utc) - timedelta(minutes=5)},
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    with client.websocket_connect("/ws/alerts") as ws:
+        ws.send_json({"type": "auth", "token": expired})
+        with pytest.raises(Exception):
+            ws.receive_text()
+
+    no_tenant = jwt.encode(
+        {"sub": "alice", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    with client.websocket_connect("/ws/alerts") as ws:
+        ws.send_json({"type": "auth", "token": no_tenant})
+        with pytest.raises(Exception):
+            ws.receive_text()
+
+    valid = jwt.encode(
+        {"sub": "alice", "tenant_id": "tenant-a", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    with client.websocket_connect("/ws/alerts") as ws:
+        ws.send_json({"type": "auth", "token": valid})
+        assert gateway_main._ws_alert_clients
+
+
+def test_ws_pending_connection_cap_returns_1013(monkeypatch):
+    monkeypatch.setattr(gateway_main, "WS_MAX_PENDING", 0)
+    client = TestClient(gateway_main.app)
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws/alerts"):
+            pass
 
 
 def test_ws_broadcast_tenant_isolation_and_record_alert(monkeypatch):

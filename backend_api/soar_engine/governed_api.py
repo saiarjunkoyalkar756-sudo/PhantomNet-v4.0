@@ -605,4 +605,12 @@ async def list_containment_requests(
     current_user: User = Depends(require_capability("audit:read")),
 ):
     requests = await containment_service.list_requests(str(current_user.tenant_id), limit=limit)
-    return success_response(data=[request.model_dump(mode="json") for request in requests])
+    from backend_api.soar_engine.governed_containment import derive_audit_signed
+    records = await containment_service.list_audit_records(str(current_user.tenant_id), limit=500) if hasattr(containment_service, "list_audit_records") else []
+    payload = []
+    for req in requests:
+        d = req.model_dump(mode="json")
+        req_records = [r for r in records if getattr(r, "payload", {}).get("request_id") == req.request_id]
+        d["audit_signed"] = derive_audit_signed(req_records)
+        payload.append(d)
+    return success_response(data=payload)
