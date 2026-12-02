@@ -55,8 +55,8 @@ const AlertVolumeTrend = ({ data, timeRange, onTimeRangeChange, loading, error, 
           description="Incoming alerts will appear here stacked by severity."
         />
       ) : (
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="h-64 w-full min-w-0">
+          <ResponsiveContainer width="100%" height={256} minWidth={0}>
             <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
               <CartesianGrid stroke="rgba(148,163,184,0.12)" strokeDasharray="3 3" />
               <XAxis dataKey="label" stroke="#64748b" fontSize={11} tickLine={false} />
