@@ -1,6 +1,6 @@
 import api from './api';
 
-const huntApi = import.meta.env.VITE_THREAT_HUNT_API_URL || '/api/threat-hunting';
+const huntApi = import.meta.env.VITE_THREAT_HUNT_API_URL || '/threat-hunting';
 
 const request = (config) => api({ ...config, url: `${huntApi}${config.url}` });
 
