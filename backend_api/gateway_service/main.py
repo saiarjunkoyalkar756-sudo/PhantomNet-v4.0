@@ -656,3 +656,32 @@ async def list_gateway_alerts():
         }
     finally:
         db.close()
+
+
+@app.post("/api/alerts/{alert_id}/block")
+@app.post("/alerts/{alert_id}/block")
+async def block_alert_source_ip(alert_id: str):
+    """Block the source IP associated with an alert in blacklisted_ips."""
+    db = SessionLocal()
+    try:
+        alert = db.query(Alert).filter(Alert.alert_id == alert_id).first()
+        if not alert:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        ed = dict(alert.event_data or {})
+        source_ip = ed.get("source_ip")
+        if not source_ip or source_ip == "unknown":
+            raise HTTPException(status_code=400, detail="No valid source IP on alert")
+
+        existing = db.query(BlacklistedIP).filter(BlacklistedIP.ip_address == source_ip).first()
+        if not existing:
+            db.add(BlacklistedIP(
+                ip_address=source_ip,
+                reason=f"Blocked from {alert.alert_name} ({alert_id})",
+                timestamp=datetime.utcnow(),
+            ))
+        ed["action_taken"] = "IP_BLACKLISTED"
+        alert.event_data = ed
+        db.commit()
+        return {"success": True, "data": {"alert_id": alert_id, "blocked_ip": source_ip, "status": "IP_BLACKLISTED"}}
+    finally:
+        db.close()
