@@ -20,6 +20,39 @@
   --soc-blue: #69a7ff;
   --soc-radius: 14px;
   --soc-ease: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Semantic severity palette */
+  --soc-sev-critical: #ff6b6b;
+  --soc-sev-critical-bg: rgba(255, 107, 107, 0.12);
+  --soc-sev-critical-border: rgba(255, 107, 107, 0.32);
+
+  --soc-sev-high: #fb923c;
+  --soc-sev-high-bg: rgba(251, 146, 60, 0.12);
+  --soc-sev-high-border: rgba(251, 146, 60, 0.32);
+
+  --soc-sev-medium: #f6c453;
+  --soc-sev-medium-bg: rgba(246, 196, 83, 0.12);
+  --soc-sev-medium-border: rgba(246, 196, 83, 0.32);
+
+  --soc-sev-low: #69a7ff;
+  --soc-sev-low-bg: rgba(105, 167, 255, 0.12);
+  --soc-sev-low-border: rgba(105, 167, 255, 0.32);
+
+  --soc-sev-info: #94a3b8;
+  --soc-sev-info-bg: rgba(148, 163, 184, 0.12);
+  --soc-sev-info-border: rgba(148, 163, 184, 0.28);
+
+  --soc-sev-ok: #48e1c1;
+  --soc-sev-ok-bg: rgba(72, 225, 193, 0.12);
+  --soc-sev-ok-border: rgba(72, 225, 193, 0.32);
+}
+
+.soc-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.soc-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 .soc-page {
