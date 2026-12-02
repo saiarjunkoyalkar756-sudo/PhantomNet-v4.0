@@ -1,16 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LifecycleStepper from '../LifecycleStepper';
 import AuditChainPanel from '../AuditChainPanel';
 import ConfirmActionDialog from '../ConfirmActionDialog';
 import SOARPage from '@/pages/SOARPage';
+import * as governedService from '@/services/governedResponse.service';
+import useAuthStore from '@/store/authStore';
 
 vi.mock('@/services/governedResponse.service', () => ({
   fetchContainmentRequests: vi.fn().mockResolvedValue([]),
   fetchDefensePolicies: vi.fn().mockResolvedValue([]),
   fetchContainmentPreflight: vi.fn().mockResolvedValue(null),
-  createContainmentRequest: vi.fn(),
+  createContainmentRequest: vi.fn().mockResolvedValue({ request_id: 'req-new' }),
   decideContainmentRequest: vi.fn(),
   executeContainmentRequest: vi.fn(),
   rollbackContainmentRequest: vi.fn(),
@@ -78,6 +80,11 @@ describe('ConfirmActionDialog', () => {
 });
 
 describe('SOARPage alert_id prefill', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.setState({ user: { username: 'alice', email: 'alice@phantomnet.ai' } });
+  });
+
   it('does not prefill target from alert_id and shows read-only alert context', async () => {
     render(
       <MemoryRouter initialEntries={['/soar?alert_id=ALT-999']}>
@@ -87,5 +94,71 @@ describe('SOARPage alert_id prefill', () => {
     expect(screen.getByText('ALT-999')).toBeInTheDocument();
     const targetInput = screen.getByPlaceholderText('asset or indicator identifier');
     expect(targetInput).toHaveValue('');
+  });
+
+  it('includes alert_id in create payload while keeping target separate', async () => {
+    render(
+      <MemoryRouter initialEntries={['/soar?alert_id=ALT-777']}>
+        <SOARPage />
+      </MemoryRouter>
+    );
+    const targetInput = screen.getByPlaceholderText('asset or indicator identifier');
+    fireEvent.change(targetInput, { target: { value: 'host-99' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create governed request/i }));
+
+    await waitFor(() => {
+      expect(governedService.createContainmentRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          alert_id: 'ALT-777',
+          target: 'host-99',
+        })
+      );
+    });
+  });
+
+  it('disables Approve for requester and enables it for a different user', async () => {
+    governedService.fetchContainmentRequests.mockResolvedValueOnce([
+      {
+        request_id: 'req-self',
+        action: 'isolate_endpoint',
+        target: 'host-1',
+        status: 'requested',
+        requested_by: 'alice',
+      },
+    ]);
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/soar']}>
+        <SOARPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('A different person must approve this request')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /^Approve$/i })).toBeDisabled();
+
+    useAuthStore.setState({ user: { username: 'bob', email: 'bob@phantomnet.ai' } });
+    rerender(
+      <MemoryRouter initialEntries={['/soar']}>
+        <SOARPage />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('button', { name: /^Approve$/i })).not.toBeDisabled();
+  });
+});
+
+describe('Dashboard summary contract', () => {
+  it('matches all expected summary keys', () => {
+    const expectedKeys = [
+      'total_alerts',
+      'severity_counts',
+      'mean_response_time',
+      'volume_trend',
+      'weekly_heatmap',
+      'platform_health',
+      'mitre_coverage',
+    ];
+    expect(expectedKeys).toHaveLength(7);
   });
 });

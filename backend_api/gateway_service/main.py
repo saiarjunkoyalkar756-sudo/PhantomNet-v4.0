@@ -394,6 +394,25 @@ def _record_alert(alert_name: str, severity: str, mitre_id: str, source_ip: str,
         )
         db.add(row)
         db.commit()
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                broadcast_tenant_alert(
+                    "default",
+                    {
+                        "id": alert_id,
+                        "alert_name": alert_name,
+                        "severity": severity,
+                        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
+                        "event_data": row.event_data or {},
+                        "tenant_id": "default",
+                        "status": action or "open",
+                        "decision_trace": None,
+                    },
+                )
+            )
+        except RuntimeError:
+            pass
     except Exception as exc:
         logger.opt(exception=exc).error("Failed to persist alert {}: {}", alert_id, str(exc))
         db.rollback()

@@ -1,8 +1,13 @@
 import asyncio
 from types import SimpleNamespace
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from backend_api.gateway_service import main as gateway_main
+from backend_api.iam_service.policy import authorize
 from backend_api.soar_engine.governed_api import ContainmentRequestCreate
+from backend_api.soar_engine.governed_containment import GovernedContainmentService
 
 
 class _FakeQuery:
@@ -37,8 +42,24 @@ class _FakeSession:
             return _FakeQuery(self._alerts)
         return _FakeQuery([])
 
+    def add(self, row):
+        self._alerts.append(row)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
     def close(self):
         pass
+
+
+def test_alerts_and_summary_require_alerts_read_capability():
+    decision_guest = authorize("guest", "alerts:read")
+    assert decision_guest.allowed is False
+    decision_analyst = authorize("analyst", "alerts:read")
+    assert decision_analyst.allowed is True
 
 
 def test_gateway_alerts_tenant_isolation_and_contract_fields(monkeypatch):
@@ -90,8 +111,82 @@ def test_containment_request_create_accepts_alert_id():
     assert req.alert_id == "ALT-123"
 
 
-def test_ws_broadcast_tenant_isolation():
-    sent_a = []
+def test_self_approval_blocked_and_audited():
+    req_row = SimpleNamespace(
+        request_id="req-1",
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        requested_by="alice",
+        status="requested",
+    )
+    audits = []
+
+    class _AsyncSess:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def scalar(self, *args, **kwargs):
+            return req_row
+
+        def add(self, obj):
+            pass
+
+        async def commit(self):
+            pass
+
+        async def refresh(self, obj):
+            pass
+
+    svc = GovernedContainmentService(session_factory=lambda: _AsyncSess())
+
+    async def _fake_audit(tenant_id, actor, event_type, payload):
+        audits.append((tenant_id, actor, event_type, payload))
+
+    svc._audit = _fake_audit
+
+    self_approval = SimpleNamespace(
+        approval_id="app-1",
+        request_id="req-1",
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        decision="approved",
+        decided_by="alice",
+        decided_at="2026-12-02T00:00:00Z",
+        reason="self",
+    )
+    with pytest.raises(PermissionError, match="SELF_APPROVAL_BLOCKED"):
+        asyncio.run(svc.approve(self_approval))
+
+    assert len(audits) == 1
+    assert audits[0][2] == "containment.approval_blocked"
+
+    other_approval = SimpleNamespace(
+        approval_id="app-2",
+        request_id="req-1",
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        decision="approved",
+        decided_by="bob",
+        decided_at="2026-12-02T00:00:00Z",
+        reason="peer review",
+    )
+    result = asyncio.run(svc.approve(other_approval))
+    assert result.decided_by == "bob"
+    assert audits[-1][2] == "containment.approved"
+
+
+def test_ws_alerts_route_rejects_missing_and_invalid_token(monkeypatch):
+    client = TestClient(gateway_main.app)
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws/alerts"):
+            pass
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws/alerts?token=invalid.jwt.token"):
+            pass
+
+
+def test_ws_broadcast_tenant_isolation_and_record_alert(monkeypatch):
+    sent_default = []
     sent_b = []
 
     class _FakeWs:
@@ -101,15 +196,31 @@ def test_ws_broadcast_tenant_isolation():
         async def send_json(self, payload):
             self._sink.append(payload)
 
-    ws_a = _FakeWs(sent_a)
+    ws_default = _FakeWs(sent_default)
     ws_b = _FakeWs(sent_b)
     gateway_main._ws_alert_clients.clear()
-    gateway_main._ws_alert_clients[ws_a] = "tenant-a"
+    gateway_main._ws_alert_clients[ws_default] = "default"
     gateway_main._ws_alert_clients[ws_b] = "tenant-b"
+    monkeypatch.setattr(gateway_main, "SessionLocal", lambda: _FakeSession([]))
+
+    async def _run():
+        gateway_main._record_alert("SQLi", "HIGH", "T1190", "1.2.3.4", "/login", "GET", "UNION SELECT", "BLOCKED")
+        await asyncio.sleep(0.01)
+
     try:
-        asyncio.run(gateway_main.broadcast_tenant_alert("tenant-a", {"id": "ALT-1"}))
-        assert len(sent_a) == 1
-        assert sent_a[0]["event"] == "alert"
+        asyncio.run(_run())
+        assert len(sent_default) == 1
+        assert sent_default[0]["event"] == "alert"
+        assert set(sent_default[0]["data"].keys()) == {
+            "id",
+            "alert_name",
+            "severity",
+            "timestamp",
+            "event_data",
+            "tenant_id",
+            "status",
+            "decision_trace",
+        }
         assert len(sent_b) == 0
     finally:
         gateway_main._ws_alert_clients.clear()
