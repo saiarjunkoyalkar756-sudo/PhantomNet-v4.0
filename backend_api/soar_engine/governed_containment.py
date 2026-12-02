@@ -73,6 +73,9 @@ class DisabledContainmentAdapter:
 
 
 def _request_contract(row: ContainmentRequestRow) -> ContainmentRequest:
+    status = str(row.status or "").lower()
+    verification_status = "verified" if status == "verified" else None
+    rollback_ready = True if status == "executed" else (False if status in {"requested", "rejected", "rolled_back"} else None)
     return ContainmentRequest(
         request_id=row.request_id,
         tenant_id=str(row.tenant_id),
@@ -87,6 +90,9 @@ def _request_contract(row: ContainmentRequestRow) -> ContainmentRequest:
         parameters=dict(row.parameters),
         requires_approval=row.requires_approval,
         automatic_enforcement=bool(row.automatic_enforcement),
+        audit_signed=None,
+        verification_status=verification_status,
+        rollback_ready=rollback_ready,
     )
 
 
@@ -309,6 +315,19 @@ class GovernedContainmentService:
                 raise LookupError("Containment request was not found for the authenticated tenant.")
             if request.status != "requested":
                 raise ValueError("Containment request is no longer awaiting an approval decision.")
+            is_self_approval = approval.decided_by == request.requested_by
+            if is_self_approval and getattr(self, "require_separate_approver", True):
+                await self._audit(
+                    approval.tenant_id,
+                    approval.decided_by,
+                    "containment.approval_blocked",
+                    {
+                        "request_id": approval.request_id,
+                        "reason": "SELF_APPROVAL_BLOCKED",
+                        "requested_by": request.requested_by,
+                    },
+                )
+                raise PermissionError("SELF_APPROVAL_BLOCKED: A different person must approve this request.")
             row = ContainmentApprovalRow(
                 approval_id=approval.approval_id,
                 request_id=approval.request_id,
@@ -322,7 +341,17 @@ class GovernedContainmentService:
             session.add(row)
             await session.commit()
             await session.refresh(row)
-        await self._audit(approval.tenant_id, approval.decided_by, f"containment.{approval.decision}", {"request_id": approval.request_id, "approval_id": approval.approval_id, "reason": approval.reason})
+        await self._audit(
+            approval.tenant_id,
+            approval.decided_by,
+            f"containment.{approval.decision}",
+            {
+                "request_id": approval.request_id,
+                "approval_id": approval.approval_id,
+                "reason": approval.reason,
+                "self_approved": approval.decided_by == request.requested_by,
+            },
+        )
         return _approval_contract(row)
 
     async def execute(self, tenant_id: str, request_id: str, actor: str) -> ContainmentExecutionEvidence:

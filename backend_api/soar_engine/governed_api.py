@@ -75,6 +75,7 @@ class ContainmentRequestCreate(BaseModel):
     target: str = Field(min_length=1, max_length=255)
     asset_id: Optional[str] = None
     playbook_id: Optional[str] = None
+    alert_id: Optional[str] = None
     idempotency_key: str = Field(min_length=16, max_length=255)
     parameters: Dict[str, Any] = Field(default_factory=dict)
 

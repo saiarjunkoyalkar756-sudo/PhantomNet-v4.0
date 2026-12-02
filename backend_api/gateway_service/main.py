@@ -103,6 +103,7 @@ from backend_api.shared.schemas import (
 from pydantic import BaseModel, Field, field_validator  # Import BaseModel, Field, validator
 import redis  # Import redis
 from backend_api.gateway_service.websocket_manager import manager # Import the WebSocket manager
+from backend_api.iam_service.policy import require_capability
 from backend_api.gateway_service.api_ecosystem import (
     router as api_ecosystem_router,
 )  # Import api_ecosystem_router
@@ -551,11 +552,18 @@ async def retired_legacy_crypto_agility_audit():
 
 @app.get("/api/threat-hunting/dashboard/summary")
 @app.get("/threat-hunting/dashboard/summary")
-async def gateway_dashboard_summary(time_range: str = "1W"):
-    """Live PostgreSQL-backed SOC dashboard summary (zero dummy data)."""
+async def gateway_dashboard_summary(
+    time_range: str = "1W",
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    """Live PostgreSQL-backed SOC dashboard summary (tenant-scoped from token)."""
     db = SessionLocal()
     try:
-        alerts = db.query(Alert).order_by(Alert.timestamp.desc()).limit(500).all()
+        tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+        query = db.query(Alert)
+        if hasattr(Alert, "tenant_id") and tenant_id != "default":
+            query = query.filter(Alert.tenant_id == tenant_id)
+        alerts = query.order_by(Alert.timestamp.desc()).limit(500).all()
         blacklisted_count = db.query(BlacklistedIP).count()
         user_count = db.query(User).count()
 
@@ -665,11 +673,12 @@ async def gateway_dashboard_summary(time_range: str = "1W"):
 
 @app.get("/api/alerts")
 @app.get("/alerts")
-async def list_gateway_alerts(tenant_id: Optional[str] = None):
+async def list_gateway_alerts(current_user: User = Depends(require_capability("alerts:read"))):
     db = SessionLocal()
     try:
+        tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
         query = db.query(Alert)
-        if tenant_id:
+        if hasattr(Alert, "tenant_id"):
             query = query.filter(Alert.tenant_id == tenant_id)
         alerts = query.order_by(Alert.timestamp.desc()).limit(100).all()
         return {

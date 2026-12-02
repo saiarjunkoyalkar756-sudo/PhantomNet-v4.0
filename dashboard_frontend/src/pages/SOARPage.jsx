@@ -20,6 +20,7 @@ import StatusPill from '@/features/governed-response/StatusPill';
 import LifecycleStepper from '@/features/governed-response/LifecycleStepper';
 import AuditChainPanel from '@/features/governed-response/AuditChainPanel';
 import ConfirmActionDialog from '@/features/governed-response/ConfirmActionDialog';
+import useAuthStore from '@/store/authStore';
 
 const MetricCard = ({ icon: Icon, label, value, detail, tone = 'blue' }) => {
   const tones = {
@@ -49,6 +50,7 @@ const makeIdempotencyKey = () => window.crypto.randomUUID();
 const SOARPage = () => {
   const [searchParams] = useSearchParams();
   const alertIdParam = searchParams.get('alert_id') || '';
+  const currentUser = useAuthStore((s) => s.user);
   const [requests, setRequests] = useState([]);
   const [policies, setPolicies] = useState([]);
   const [selectedRequestId, setSelectedRequestId] = useState('');
@@ -141,6 +143,7 @@ const SOARPage = () => {
         target,
         asset_id: assetId || null,
         playbook_id: playbookId || null,
+        alert_id: alertIdParam || null,
         wazuh_agent_id: wazuhAgentId || null,
         idempotency_key: makeIdempotencyKey(),
       });
@@ -384,9 +387,23 @@ const SOARPage = () => {
               />
 
               <div className="flex flex-wrap gap-2">
+                {selectedRequest.requested_by &&
+                  (selectedRequest.requested_by === currentUser?.username ||
+                    selectedRequest.requested_by === currentUser?.email) && (
+                    <p className="w-full text-xs text-[var(--soc-sev-medium)]">
+                      A different person must approve this request
+                    </p>
+                  )}
                 <button
                   type="button"
-                  disabled={isLoading || preflightBlocked || selectedRequest.status !== 'requested'}
+                  disabled={
+                    isLoading ||
+                    preflightBlocked ||
+                    selectedRequest.status !== 'requested' ||
+                    (Boolean(selectedRequest.requested_by) &&
+                      (selectedRequest.requested_by === currentUser?.username ||
+                        selectedRequest.requested_by === currentUser?.email))
+                  }
                   onClick={() => setConfirmState({ open: true, type: 'approve' })}
                   className="soc-focus inline-flex items-center gap-1.5 rounded-lg bg-[var(--soc-teal)] px-3 py-2 text-xs font-semibold text-[#06121c] disabled:cursor-not-allowed disabled:opacity-40"
                 >
