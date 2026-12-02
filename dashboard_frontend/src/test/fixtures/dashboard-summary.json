@@ -1,0 +1,397 @@
+{
+  "metrics": {
+    "detections": 1,
+    "active_alerts": 1,
+    "open_cases": 0,
+    "systems_protected": 1,
+    "response_time": "0.4s"
+  },
+  "severity_distribution": [
+    {
+      "name": "Critical",
+      "value": 1,
+      "color": "#111827"
+    },
+    {
+      "name": "High",
+      "value": 0,
+      "color": "#475569"
+    },
+    {
+      "name": "Medium",
+      "value": 0,
+      "color": "#94a3b8"
+    },
+    {
+      "name": "Low",
+      "value": 0,
+      "color": "#cbd5e1"
+    }
+  ],
+  "timeline": [
+    {
+      "time": "Mon",
+      "volume": 0
+    },
+    {
+      "time": "Tue",
+      "volume": 0
+    },
+    {
+      "time": "Wed",
+      "volume": 1
+    },
+    {
+      "time": "Thu",
+      "volume": 0
+    },
+    {
+      "time": "Fri",
+      "volume": 0
+    },
+    {
+      "time": "Sat",
+      "volume": 0
+    },
+    {
+      "time": "Sun",
+      "volume": 0
+    }
+  ],
+  "activity_heatmap": [
+    {
+      "day": "Mon",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Tue",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Wed",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Thu",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Fri",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Sat",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "day": "Sun",
+      "cells": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "recent_threats": [
+    {
+      "name": "SQLi",
+      "count": 1
+    }
+  ],
+  "top_mitre_techniques": [
+    {
+      "technique_id": "T1190",
+      "count": 1
+    }
+  ],
+  "recent_alerts": [
+    {
+      "id": "ALT-10",
+      "title": "SQLi",
+      "severity": "CRITICAL",
+      "source_ip": "10.0.0.5",
+      "path": "/",
+      "mitre_id": "T1190",
+      "status": "DETECTED",
+      "timestamp": "2026-12-02T11:54:36.780667"
+    }
+  ],
+  "total_alerts": 1,
+  "severity_counts": {
+    "critical": 1,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 0
+  },
+  "mean_response_time": null,
+  "volume_trend": [
+    {
+      "label": "Mon",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    {
+      "label": "Tue",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    {
+      "label": "Wed",
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 0
+    },
+    {
+      "label": "Thu",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    {
+      "label": "Fri",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    {
+      "label": "Sat",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    {
+      "label": "Sun",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    }
+  ],
+  "weekly_heatmap": [
+    {
+      "day": "Mon",
+      "count": 0
+    },
+    {
+      "day": "Tue",
+      "count": 0
+    },
+    {
+      "day": "Wed",
+      "count": 1
+    },
+    {
+      "day": "Thu",
+      "count": 0
+    },
+    {
+      "day": "Fri",
+      "count": 0
+    },
+    {
+      "day": "Sat",
+      "count": 0
+    },
+    {
+      "day": "Sun",
+      "count": 0
+    }
+  ],
+  "platform_health": [
+    {
+      "name": "gateway",
+      "status": "healthy"
+    },
+    {
+      "name": "postgres",
+      "status": "healthy"
+    }
+  ],
+  "mitre_coverage": [
+    {
+      "id": "T1190",
+      "tactic": "T1190",
+      "count": 1
+    }
+  ]
+}

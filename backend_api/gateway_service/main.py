@@ -739,19 +739,26 @@ async def broadcast_tenant_alert(tenant_id: str, alert_payload: dict):
 
 @app.websocket("/ws/alerts")
 async def ws_alerts_endpoint(websocket: WebSocket):
-    from backend_api.iam_service.auth_methods import decode_access_token
-    token = websocket.query_params.get("token")
-    if not token:
+    import jwt
+    from backend_api.iam_service.auth_methods import ALGORITHM, SECRET_KEY
+    await websocket.accept()
+    try:
+        auth_msg = await asyncio.wait_for(websocket.receive_json(), timeout=5.0)
+    except Exception:
         await websocket.close(code=4001)
         return
+
+    if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or not auth_msg.get("token"):
+        await websocket.close(code=4001)
+        return
+
     try:
-        payload = decode_access_token(token)
+        payload = jwt.decode(auth_msg["token"], SECRET_KEY, algorithms=[ALGORITHM])
         tenant_id = str(payload.get("tenant_id") or "default")
     except Exception:
         await websocket.close(code=4001)
         return
 
-    await websocket.accept()
     _ws_alert_clients[websocket] = tenant_id
     try:
         while True:

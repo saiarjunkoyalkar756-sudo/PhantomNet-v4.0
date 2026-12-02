@@ -148,17 +148,28 @@ describe('SOARPage alert_id prefill', () => {
   });
 });
 
-describe('Dashboard summary contract', () => {
-  it('matches all expected summary keys', () => {
-    const expectedKeys = [
-      'total_alerts',
-      'severity_counts',
-      'mean_response_time',
-      'volume_trend',
-      'weekly_heatmap',
-      'platform_health',
-      'mitre_coverage',
-    ];
-    expect(expectedKeys).toHaveLength(7);
+import KpiStrip from '@/features/dashboard/KpiStrip';
+import SeverityMixCard from '@/features/dashboard/SeverityMixCard';
+import WeeklyHeatmapCard from '@/features/dashboard/WeeklyHeatmapCard';
+import PlatformHealthCard from '@/features/dashboard/PlatformHealthCard';
+import MitreCoverageCard from '@/features/dashboard/MitreCoverageCard';
+import summaryFixture from '@/test/fixtures/dashboard-summary.json';
+
+describe('Dashboard summary fixture contract', () => {
+  it('renders populated widgets without empty states and shows — for null mean_response_time', () => {
+    render(
+      <>
+        <KpiStrip summary={summaryFixture} awaitingApprovalCount={0} loading={false} error={null} />
+        <SeverityMixCard severityCounts={summaryFixture.severity_counts} loading={false} error={null} />
+        <WeeklyHeatmapCard heatmap={summaryFixture.weekly_heatmap} loading={false} error={null} />
+        <PlatformHealthCard services={summaryFixture.platform_health} loading={false} error={null} />
+        <MitreCoverageCard coverage={summaryFixture.mitre_coverage} loading={false} error={null} />
+      </>
+    );
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.queryByText('No alerts recorded')).not.toBeInTheDocument();
+    expect(screen.queryByText('No weekly heatmap data')).not.toBeInTheDocument();
+    expect(screen.queryByText('No service telemetry reported')).not.toBeInTheDocument();
+    expect(screen.queryByText("Coverage data isn't available yet")).not.toBeInTheDocument();
   });
 });

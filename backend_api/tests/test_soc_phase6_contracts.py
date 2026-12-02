@@ -1,13 +1,14 @@
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend_api.gateway_service import main as gateway_main
 from backend_api.iam_service.policy import authorize
 from backend_api.soar_engine.governed_api import ContainmentRequestCreate
-from backend_api.soar_engine.governed_containment import GovernedContainmentService
+from backend_api.soar_engine.governed_containment import GovernedContainmentService, derive_audit_signed
 
 
 class _FakeQuery:
@@ -175,14 +176,39 @@ def test_self_approval_blocked_and_audited():
     assert audits[-1][2] == "containment.approved"
 
 
-def test_ws_alerts_route_rejects_missing_and_invalid_token(monkeypatch):
+def test_derive_audit_signed_states():
+    assert derive_audit_signed([]) is None
+    assert derive_audit_signed([SimpleNamespace(signature=None, record_hash="abc")]) is False
+    assert derive_audit_signed([SimpleNamespace(signature="sig-1", record_hash="abc")]) is True
+
+
+def test_dashboard_summary_writes_contract_fixture(monkeypatch):
+    tenant_a_user = SimpleNamespace(id=1, tenant_id="tenant-a", username="alice", role="analyst")
+    seeded = [
+        SimpleNamespace(
+            alert_id="ALT-10",
+            alert_name="SQLi",
+            severity="CRITICAL",
+            timestamp=None,
+            event_data={"source_ip": "10.0.0.5", "mitre_id": "T1190"},
+            tenant_id="tenant-a",
+        )
+    ]
+    monkeypatch.setattr(gateway_main, "SessionLocal", lambda: _FakeSession(seeded))
+    body = asyncio.run(gateway_main.gateway_dashboard_summary(time_range="1W", current_user=tenant_a_user))
+    fixture_path = Path("dashboard_frontend/src/test/fixtures/dashboard-summary.json")
+    fixture_path.parent.mkdir(parents=True, exist_ok=True)
+    fixture_path.write_text(json.dumps(body["data"], indent=2), encoding="utf-8")
+    assert body["data"]["total_alerts"] == 1
+    assert body["data"]["mean_response_time"] is None
+
+
+def test_ws_alerts_route_first_message_auth(monkeypatch):
     client = TestClient(gateway_main.app)
-    with pytest.raises(Exception):
-        with client.websocket_connect("/ws/alerts"):
-            pass
-    with pytest.raises(Exception):
-        with client.websocket_connect("/ws/alerts?token=invalid.jwt.token"):
-            pass
+    with client.websocket_connect("/ws/alerts") as ws:
+        ws.send_json({"type": "auth", "token": "invalid.jwt.token"})
+        with pytest.raises(Exception):
+            ws.receive_text()
 
 
 def test_ws_broadcast_tenant_isolation_and_record_alert(monkeypatch):

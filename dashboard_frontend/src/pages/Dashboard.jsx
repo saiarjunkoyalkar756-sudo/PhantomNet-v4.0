@@ -75,10 +75,11 @@ const Dashboard = () => {
         return;
       }
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws/alerts?token=${encodeURIComponent(token)}`;
+      const url = `${proto}//${window.location.host}/ws/alerts`;
       ws = new WebSocket(url);
 
       ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'auth', token }));
         attempt = 0;
         setLiveStatus('live');
       };

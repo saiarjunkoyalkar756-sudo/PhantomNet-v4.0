@@ -72,6 +72,17 @@ class DisabledContainmentAdapter:
         }
 
 
+def derive_audit_signed(records: list[Any]) -> bool | None:
+    if not records:
+        return None
+    for rec in records:
+        sig = getattr(rec, "signature", None) or getattr(rec, "hmac_signature", None)
+        rec_hash = getattr(rec, "record_hash", None)
+        if sig and rec_hash:
+            return True
+    return False
+
+
 def _request_contract(row: ContainmentRequestRow) -> ContainmentRequest:
     status = str(row.status or "").lower()
     verification_status = "verified" if status == "verified" else None
@@ -300,7 +311,17 @@ class GovernedContainmentService:
             session.add(row)
             await session.commit()
             await session.refresh(row)
-        await self._audit(request.tenant_id, request.requested_by, "containment.requested", {"request_id": request.request_id, "action": request.action, "target": request.target})
+        await self._audit(
+            request.tenant_id,
+            request.requested_by,
+            "containment.requested",
+            {
+                "request_id": request.request_id,
+                "action": request.action,
+                "target": request.target,
+                "alert_id": request.parameters.get("alert_id") if isinstance(request.parameters, dict) else None,
+            },
+        )
         return _request_contract(row), True
 
     async def approve(self, approval: ContainmentApproval) -> ContainmentApproval:

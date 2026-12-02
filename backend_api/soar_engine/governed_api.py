@@ -482,7 +482,7 @@ async def create_containment_request(
                 playbook_id=request.playbook_id,
                 requested_by=current_user.username,
                 idempotency_key=request.idempotency_key,
-                parameters=request.parameters,
+                parameters={**dict(request.parameters), **({"alert_id": request.alert_id} if request.alert_id else {})},
                 requires_approval=True,
                 automatic_enforcement=False,
             )
