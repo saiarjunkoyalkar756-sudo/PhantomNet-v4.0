@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { io } from 'socket.io-client';
+import Cookies from 'js-cookie';
 import { fetchHuntDashboardSummary } from '@/services/threatHunting.service';
 import { fetchContainmentRequests } from '@/services/governedResponse.service';
 import KpiStrip from '@/features/dashboard/KpiStrip';
@@ -62,20 +62,50 @@ const Dashboard = () => {
   }, [loadSummary, loadRequests]);
 
   useEffect(() => {
-    const socket = io('/', {
-      path: '/socket.io',
-      transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
-    });
+    let ws = null;
+    let reconnectTimer = null;
+    let closed = false;
+    let attempt = 0;
 
-    socket.on('connect', () => setLiveStatus('live'));
-    socket.on('disconnect', () => setLiveStatus('reconnecting'));
-    socket.on('connect_error', () => setLiveStatus('reconnecting'));
-    socket.on('alert', (incoming) => {
-      if (incoming) {
-        setLiveEvents((prev) => [incoming, ...prev].slice(0, 20));
+    const connectWs = () => {
+      if (closed) return;
+      const token = Cookies.get('accessToken');
+      if (!token) {
+        setLiveStatus('reconnecting');
+        return;
       }
-    });
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/alerts?token=${encodeURIComponent(token)}`;
+      ws = new WebSocket(url);
+
+      ws.onopen = () => {
+        attempt = 0;
+        setLiveStatus('live');
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg?.event === 'alert' && msg?.data) {
+            setLiveEvents((prev) => [msg.data, ...prev].slice(0, 20));
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      };
+      ws.onclose = () => {
+        setLiveStatus('reconnecting');
+        if (!closed) {
+          const delay = Math.min(30000, 1000 * 2 ** attempt);
+          attempt += 1;
+          reconnectTimer = window.setTimeout(connectWs, delay);
+        }
+      };
+      ws.onerror = () => {
+        setLiveStatus('reconnecting');
+      };
+    };
+
+    connectWs();
 
     const pollId = window.setInterval(() => {
       loadSummary();
@@ -83,7 +113,9 @@ const Dashboard = () => {
     }, 30000);
 
     return () => {
-      socket.disconnect();
+      closed = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (ws) ws.close();
       window.clearInterval(pollId);
     };
   }, [loadSummary, loadRequests]);

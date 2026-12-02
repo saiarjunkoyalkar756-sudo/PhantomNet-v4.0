@@ -701,6 +701,46 @@ async def list_gateway_alerts(current_user: User = Depends(require_capability("a
         db.close()
 
 
+_ws_alert_clients: dict[WebSocket, str] = {}
+
+
+async def broadcast_tenant_alert(tenant_id: str, alert_payload: dict):
+    """Deliver an alert event only to WebSocket connections with the same tenant_id."""
+    stale = []
+    for ws, conn_tenant in list(_ws_alert_clients.items()):
+        if conn_tenant != tenant_id:
+            continue
+        try:
+            await ws.send_json({"event": "alert", "data": alert_payload})
+        except Exception:
+            stale.append(ws)
+    for ws in stale:
+        _ws_alert_clients.pop(ws, None)
+
+
+@app.websocket("/ws/alerts")
+async def ws_alerts_endpoint(websocket: WebSocket):
+    from backend_api.iam_service.auth_methods import decode_access_token
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=4001)
+        return
+    try:
+        payload = decode_access_token(token)
+        tenant_id = str(payload.get("tenant_id") or "default")
+    except Exception:
+        await websocket.close(code=4001)
+        return
+
+    await websocket.accept()
+    _ws_alert_clients[websocket] = tenant_id
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        _ws_alert_clients.pop(websocket, None)
+
+
 @app.post("/api/alerts/{alert_id}/block")
 @app.post("/alerts/{alert_id}/block")
 async def block_alert_source_ip(alert_id: str):
