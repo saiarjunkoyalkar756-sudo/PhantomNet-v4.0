@@ -12,7 +12,6 @@ import {
   executeContainmentRequest,
   fetchContainmentPreflight,
   fetchContainmentRequests,
-  fetchDefenseDecisions,
   fetchDefensePolicies,
   rollbackContainmentRequest,
   verifyContainmentAudit,
@@ -51,7 +50,6 @@ const SOARPage = () => {
   const [searchParams] = useSearchParams();
   const [requests, setRequests] = useState([]);
   const [policies, setPolicies] = useState([]);
-  const [decisions, setDecisions] = useState([]);
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [preflight, setPreflight] = useState(null);
   const [auditVerification, setAuditVerification] = useState(null);
@@ -105,15 +103,13 @@ const SOARPage = () => {
   const loadWorkspace = async ({ refresh = false } = {}) => {
     if (refresh) setIsRefreshing(true);
     try {
-      const [requestData, policyData, decisionData] = await Promise.all([
+      const [requestData, policyData] = await Promise.all([
         fetchContainmentRequests(),
         fetchDefensePolicies(),
-        fetchDefenseDecisions(),
       ]);
       const reqList = Array.isArray(requestData) ? requestData : [];
       setRequests(reqList);
       setPolicies(Array.isArray(policyData) ? policyData : []);
-      setDecisions(Array.isArray(decisionData) ? decisionData : []);
       setSelectedRequestId((current) =>
         current && reqList.some((request) => request.request_id === current)
           ? current

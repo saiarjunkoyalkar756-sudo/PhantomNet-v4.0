@@ -15,7 +15,7 @@ const TopBar = ({ onOpenMobileNav, onOpenCommandPalette }) => {
         <button
           type="button"
           onClick={onOpenMobileNav}
-          className="soc-focus grid h-9 w-9 place-items-center rounded-lg border border-[var(--soc-line)] text-[var(--soc-muted)] md:hidden"
+          className="soc-focus grid h-11 w-11 place-items-center rounded-lg border border-[var(--soc-line)] text-[var(--soc-muted)] md:hidden"
           aria-label="Open navigation"
         >
           <Menu size={18} />

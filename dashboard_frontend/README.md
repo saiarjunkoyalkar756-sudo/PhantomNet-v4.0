@@ -1,16 +1,19 @@
-# React + Vite
+# PhantomNet SOC Console (`dashboard_frontend`)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Design System
+- **Single source of truth:** `src/App.css` defines `--soc-*` tokens (deep navy canvas `#070b12`, panel `#0c1320`, teal accent `#48e1c1`, and semantic severity tokens `--soc-sev-critical|high|medium|low|info|ok`).
+- **shadcn mapping:** `src/index.css` maps shadcn HSL variables onto the `--soc-*` palette.
+- **Utilities:** `.soc-focus` (accessible focus ring), `.soc-tabular` (tabular numerals for counts), `.soc-mono` (monospace for IDs/hashes), and `prefers-reduced-motion` support.
 
-Currently, two official plugins are available:
+## Folder Layout
+- `src/components/shared/` — App shell (`Layout.jsx`, `TopBar.jsx`, `Sidebar.jsx`, `CommandPalette.jsx`, `PageHeader.jsx`).
+- `src/features/dashboard/` — Command Center widgets (`KpiStrip`, `NeedsDecisionPanel`, `AlertVolumeTrend`, `SeverityMixCard`, `WeeklyHeatmapCard`, `PlatformHealthCard`, `MitreCoverageCard`, `RecentActivityFeed`, `DashboardStates`).
+- `src/features/governed-response/` — SOAR widgets (`LifecycleStepper`, `AuditChainPanel`, `ConfirmActionDialog`, `StatusPill`).
+- `src/pages/` — Route-level pages (`Dashboard.jsx`, `AlertsPage.jsx`, `SOARPage.jsx`, etc.).
+- `src/services/` — Axios API client (`api.js`) and domain services.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Scripts
+```bash
+npm run lint    # ESLint across src/
+npm run build   # Production Vite build (dist/)
+```
