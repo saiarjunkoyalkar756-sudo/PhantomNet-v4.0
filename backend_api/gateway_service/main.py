@@ -330,9 +330,9 @@ async def blacklist_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    ip = "127.0.0.1"
-    if request.client:
-        ip = request.client.host
+    if request.url.path in ("/health", "/ready", "/metrics"):
+        return await call_next(request)
+    ip = _extract_client_ip(request)
     key = f"rate_limit:{ip}"
 
     try:
