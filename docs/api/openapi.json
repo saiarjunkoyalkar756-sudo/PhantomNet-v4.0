@@ -1,182 +1,98 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "PhantomNet Gateway Service API",
-    "version": "1.0.0",
-    "description": "API Gateway for PhantomNet's Enterprise Cyber-Defense Platform. This documentation details the endpoints for managing alerts, sending agent commands, and user authentication/authorization."
+    "title": "Gateway Service",
+    "description": "Main entry point for the PhantomNet platform.",
+    "version": "1.0.0"
   },
-  "servers": [
-    {
-      "url": "http://localhost:8001",
-      "description": "Development Server"
-    }
-  ],
-  "tags": [
-    {
-      "name": "Alerts",
-      "description": "Operations related to security alerts."
-    },
-    {
-      "name": "Agent Commands",
-      "description": "Operations for sending commands to agents."
-    },
-    {
-      "name": "Authentication",
-      "description": "User registration, login, and MFA management."
-    },
-    {
-      "name": "Health",
-      "description": "Service health checks."
-    },
-    {
-      "name": "Websockets",
-      "description": "Real-time event streaming."
-    }
-  ],
   "paths": {
-    "/api/v1/alerts": {
+    "/health": {
       "get": {
-        "summary": "Retrieve alerts from the database.",
-        "operationId": "get_alerts_api_v1_alerts_get",
-        "parameters": [
-          {
-            "name": "offset",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "title": "Offset",
-              "default": 0
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "title": "Limit",
-              "default": 100,
-              "maximum": 100
-            }
-          },
-          {
-            "name": "agent_id",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "title": "Agent Id"
-            }
-          }
+        "tags": [
+          "Infrastructure"
         ],
+        "summary": "Health Check",
+        "operationId": "health_check_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Alert"
-                  },
-                  "type": "array",
-                  "title": "Response Get Alerts Api V1 Alerts Get"
-                }
+                "schema": {}
               }
             }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
-          },
-          "403": {
-            "description": "Not enough permissions",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
-          },
-          "500": {
-            "description": "Internal Server Error",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
           }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "tags": [
-          "Alerts"
-        ]
+        }
       }
     },
-    "/api/v1/agents/{agent_id}/command": {
-      "post": {
-        "summary": "Sends a command to a specific agent via the Kafka agent-commands topic.",
-        "operationId": "send_agent_command_api_v1_agents__agent_id__command_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Agent Id"
+    "/ready": {
+      "get": {
+        "tags": [
+          "Infrastructure"
+        ],
+        "summary": "Readiness Check",
+        "description": "Return 200 only when required upstream protection dependencies are active.",
+        "operationId": "readiness_check_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
             }
           }
+        }
+      }
+    },
+    "/orchestrator/threats": {
+      "post": {
+        "tags": [
+          "Orchestrator",
+          "Orchestrator"
         ],
+        "summary": "Analyze Threat Endpoint",
+        "description": "Endpoint to analyze threat data using the Cognitive Core.",
+        "operationId": "analyze_threat_endpoint_orchestrator_threats_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentCommandPayload"
+                "$ref": "#/components/schemas/ThreatData"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "202": {
-            "description": "Command accepted",
+          "200": {
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "title": "Status"
-                    },
-                    "task_id": {
-                      "type": "string",
-                      "title": "Task Id"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           },
-          "401": {
-            "description": "Not authenticated",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
-          },
-          "403": {
-            "description": "Not enough permissions",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
-          },
-          "500": {
-            "description": "Failed to send command",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "tags": [
-          "Agent Commands"
-        ]
+        }
       }
     },
     "/api/auth/register": {
       "post": {
+        "tags": [
+          "Authentication"
+        ],
         "summary": "Register User",
+        "description": "Registers a new user and returns an access token.",
         "operationId": "register_user_api_auth_register_post",
         "requestBody": {
           "content": {
@@ -193,31 +109,166 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Token"
-                }
+                "schema": {}
               }
             }
           },
-          "400": {
-            "description": "Username already registered",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "tags": [
-          "Authentication"
-        ]
+        }
       }
     },
     "/api/auth/token": {
       "post": {
+        "tags": [
+          "Authentication"
+        ],
         "summary": "Login For Access Token",
+        "description": "Authenticates a user and returns an access token.",
         "operationId": "login_for_access_token_api_auth_token_post",
+        "parameters": [
+          {
+            "name": "X-Device-Fingerprint",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Fingerprint"
+            }
+          },
+          {
+            "name": "X-2FA-Code",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-2Fa-Code"
+            }
+          },
+          {
+            "name": "X-Recovery-Code",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Recovery-Code"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/OAuth2PasswordRequestForm"
+                "$ref": "#/components/schemas/Body_login_for_access_token_api_auth_token_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/users/me": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Read Users Me",
+        "description": "Returns the current authenticated user's profile.",
+        "operationId": "read_users_me_api_auth_users_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/enable-2fa": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Enable 2Fa",
+        "description": "Enables 2FA by generating a TOTP secret.",
+        "operationId": "enable_2fa_api_auth_enable_2fa_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-2fa": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Verify 2Fa",
+        "description": "Verifies a TOTP code and enforcements 2FA, returning recovery codes.",
+        "operationId": "verify_2fa_api_auth_verify_2fa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFACode"
               }
             }
           },
@@ -228,190 +279,667 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Token"
-                }
+                "schema": {}
               }
             }
           },
-          "401": {
-            "description": "Incorrect username or password",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
+        }
+      }
+    },
+    "/api/auth/disable-2fa": {
+      "post": {
         "tags": [
           "Authentication"
-        ]
-      }
-    },
-    "/ws/events": {
-      "get": {
-        "summary": "Websocket Endpoint",
-        "operationId": "websocket_endpoint_ws_events_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response"
-          }
+        ],
+        "summary": "Disable 2Fa",
+        "description": "Disables 2FA given a valid code.",
+        "operationId": "disable_2fa_api_auth_disable_2fa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFACode"
+              }
+            }
+          },
+          "required": true
         },
-        "tags": [
-          "Websockets"
-        ]
-      }
-    },
-    "/health": {
-      "get": {
-        "summary": "Get Health Status",
-        "operationId": "get_health_status_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "title": "Status"
-                    },
-                    "timestamp": {
-                      "type": "string",
-                      "format": "date-time",
-                      "title": "Timestamp"
-                    },
-                    "services": {
-                      "type": "object",
-                      "title": "Services"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
           }
-        },
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
         "tags": [
-          "Health"
-        ]
+          "Authentication"
+        ],
+        "summary": "Logout",
+        "description": "Invalidates the current session token.",
+        "operationId": "logout_api_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/threat-hunting/dashboard/summary": {
+      "get": {
+        "summary": "Gateway Dashboard Summary",
+        "description": "Live PostgreSQL-backed SOC dashboard summary (tenant-scoped from token).",
+        "operationId": "gateway_dashboard_summary_threat_hunting_dashboard_summary_get",
+        "parameters": [
+          {
+            "name": "time_range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "1W",
+              "title": "Time Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/threat-hunting/dashboard/summary": {
+      "get": {
+        "summary": "Gateway Dashboard Summary",
+        "description": "Live PostgreSQL-backed SOC dashboard summary (tenant-scoped from token).",
+        "operationId": "gateway_dashboard_summary_api_threat_hunting_dashboard_summary_get",
+        "parameters": [
+          {
+            "name": "time_range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "1W",
+              "title": "Time Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/soar/governed-containment/requests": {
+      "get": {
+        "summary": "Fallback Containment Requests",
+        "operationId": "fallback_containment_requests_api_soar_governed_containment_requests_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/soar/governed-containment/auto-response/policy": {
+      "get": {
+        "summary": "Fallback Get Auto Policy",
+        "operationId": "fallback_get_auto_policy_api_soar_governed_containment_auto_response_policy_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Fallback Put Auto Policy",
+        "operationId": "fallback_put_auto_policy_api_soar_governed_containment_auto_response_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/soar/governed-containment/auto-response/kill-switch": {
+      "post": {
+        "summary": "Fallback Auto Kill Switch",
+        "operationId": "fallback_auto_kill_switch_api_soar_governed_containment_auto_response_kill_switch_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/alerts": {
+      "get": {
+        "summary": "List Gateway Alerts",
+        "operationId": "list_gateway_alerts_alerts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "summary": "List Gateway Alerts",
+        "operationId": "list_gateway_alerts_api_alerts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/alerts/{alert_id}/block": {
+      "post": {
+        "summary": "Block Alert Source Ip",
+        "description": "Create a governed containment request to block the alert's source IP (no direct enforcement).",
+        "operationId": "block_alert_source_ip_alerts__alert_id__block_post",
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alert Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/alerts/{alert_id}/block": {
+      "post": {
+        "summary": "Block Alert Source Ip",
+        "description": "Create a governed containment request to block the alert's source IP (no direct enforcement).",
+        "operationId": "block_alert_source_ip_api_alerts__alert_id__block_post",
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alert Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/network/analyze": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Analyze Network Telemetry",
+        "operationId": "analyze_network_telemetry_api_enterprise_network_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/appsec/posture": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Evaluate Appsec Posture",
+        "operationId": "evaluate_appsec_posture_api_enterprise_appsec_posture_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppSecAuditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/siem/evaluate": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Evaluate Siem Logs",
+        "operationId": "evaluate_siem_logs_api_enterprise_siem_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiemEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/siem/logs": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Query Siem Logs",
+        "operationId": "query_siem_logs_api_enterprise_siem_logs_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "source_format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Source Format"
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Severity"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/siem/rules": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "List Siem Rules",
+        "operationId": "list_siem_rules_api_enterprise_siem_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/ai/triage": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Triage Alert",
+        "operationId": "triage_alert_api_enterprise_ai_triage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
   "components": {
     "schemas": {
-      "Alert": {
-        "title": "Alert",
-        "required": ["tenant_id", "alert_id", "rule_id", "agent_id", "triggered_at"],
-        "type": "object",
+      "AppSecAuditRequest": {
         "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
+          "endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointSpecInput"
+            },
+            "type": "array",
+            "title": "Endpoints"
           },
-          "tenant_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Tenant Id"
+          "sample_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Target"
           },
-          "alert_id": {
-            "type": "string",
-            "title": "Alert Id"
+          "sample_payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Payload"
           },
-          "rule_id": {
-            "type": "string",
-            "title": "Rule Id"
-          },
-          "rule_name": {
-            "type": "string",
-            "title": "Rule Name"
-          },
-          "agent_id": {
-            "type": "string",
-            "title": "Agent Id"
-          },
-          "triggered_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Triggered At"
-          },
-          "severity": {
-            "type": "string",
-            "title": "Severity"
-          },
-          "details": {
-            "type": "string",
-            "title": "Details"
-          },
-          "received_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Received At"
+          "sample_headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Headers"
           }
-        }
-      },
-      "AgentCommandPayload": {
-        "title": "AgentCommandPayload",
-        "required": ["command_type"],
+        },
         "type": "object",
-        "properties": {
-          "command_type": {
-            "type": "string",
-            "title": "Command Type"
-          },
-          "arguments": {
-            "type": "object",
-            "title": "Arguments",
-            "default": {}
-          },
-          "task_id": {
-            "type": "string",
-            "title": "Task Id"
-          }
-        }
+        "title": "AppSecAuditRequest"
       },
-      "UserCreate": {
-        "title": "UserCreate",
-        "required": ["username", "password"],
-        "type": "object",
-        "properties": {
-          "username": {
-            "type": "string",
-            "title": "Username"
-          },
-          "password": {
-            "type": "string",
-            "title": "Password"
-          },
-          "role": {
-            "type": "string",
-            "title": "Role",
-            "default": "user"
-          }
-        }
-      },
-      "Token": {
-        "title": "Token",
-        "required": ["access_token", "token_type"],
-        "type": "object",
-        "properties": {
-          "access_token": {
-            "type": "string",
-            "title": "Access Token"
-          },
-          "token_type": {
-            "type": "string",
-            "title": "Token Type"
-          }
-        }
-      },
-      "OAuth2PasswordRequestForm": {
-        "title": "OAuth2PasswordRequestForm",
-        "required": ["username", "password"],
-        "type": "object",
+      "Body_login_for_access_token_api_auth_token_post": {
         "properties": {
           "grant_type": {
-            "type": "string",
-            "title": "Grant Type",
-            "pattern": "password",
-            "default": "password"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^password$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Type"
           },
           "username": {
             "type": "string",
@@ -419,6 +947,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "scope": {
@@ -427,18 +956,146 @@
             "default": ""
           },
           "client_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Client Id"
           },
           "client_secret": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "format": "password",
             "title": "Client Secret"
           }
-        }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "Body_login_for_access_token_api_auth_token_post"
+      },
+      "DnsInput": {
+        "properties": {
+          "src_ip": {
+            "type": "string",
+            "title": "Src Ip"
+          },
+          "query_name": {
+            "type": "string",
+            "title": "Query Name"
+          },
+          "record_type": {
+            "type": "string",
+            "title": "Record Type",
+            "default": "A"
+          },
+          "rcode": {
+            "type": "string",
+            "title": "Rcode",
+            "default": "NOERROR"
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_ip",
+          "query_name"
+        ],
+        "title": "DnsInput"
+      },
+      "EndpointSpecInput": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "requires_auth": {
+            "type": "boolean",
+            "title": "Requires Auth"
+          },
+          "tenant_scoped": {
+            "type": "boolean",
+            "title": "Tenant Scoped"
+          },
+          "rate_limited": {
+            "type": "boolean",
+            "title": "Rate Limited",
+            "default": true
+          },
+          "documented": {
+            "type": "boolean",
+            "title": "Documented",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "path",
+          "requires_auth",
+          "tenant_scoped"
+        ],
+        "title": "EndpointSpecInput"
+      },
+      "FlowInput": {
+        "properties": {
+          "src_ip": {
+            "type": "string",
+            "title": "Src Ip"
+          },
+          "dst_ip": {
+            "type": "string",
+            "title": "Dst Ip"
+          },
+          "dst_port": {
+            "type": "integer",
+            "title": "Dst Port"
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol",
+            "default": "TCP"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "src_zone": {
+            "type": "string",
+            "title": "Src Zone",
+            "default": "internal"
+          },
+          "dst_zone": {
+            "type": "string",
+            "title": "Dst Zone",
+            "default": "external"
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_ip",
+          "dst_ip",
+          "dst_port"
+        ],
+        "title": "FlowInput"
       },
       "HTTPValidationError": {
-        "title": "HTTPValidationError",
-        "type": "object",
         "properties": {
           "detail": {
             "items": {
@@ -447,12 +1104,185 @@
             "type": "array",
             "title": "Detail"
           }
-        }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "NetworkAnalyzeRequest": {
+        "properties": {
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/FlowInput"
+            },
+            "type": "array",
+            "title": "Flows"
+          },
+          "dns_queries": {
+            "items": {
+              "$ref": "#/components/schemas/DnsInput"
+            },
+            "type": "array",
+            "title": "Dns Queries"
+          },
+          "segmentation_rules": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentationRuleInput"
+            },
+            "type": "array",
+            "title": "Segmentation Rules"
+          }
+        },
+        "type": "object",
+        "title": "NetworkAnalyzeRequest"
+      },
+      "SegmentationRuleInput": {
+        "properties": {
+          "src_zone": {
+            "type": "string",
+            "title": "Src Zone"
+          },
+          "dst_zone": {
+            "type": "string",
+            "title": "Dst Zone"
+          },
+          "allowed_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Allowed Ports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_zone",
+          "dst_zone"
+        ],
+        "title": "SegmentationRuleInput"
+      },
+      "SiemEvaluateRequest": {
+        "properties": {
+          "records": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Records"
+          },
+          "source_format": {
+            "type": "string",
+            "title": "Source Format",
+            "default": "auto"
+          },
+          "persist": {
+            "type": "boolean",
+            "title": "Persist",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "SiemEvaluateRequest"
+      },
+      "ThreatData": {
+        "properties": {
+          "threat_string": {
+            "type": "string",
+            "title": "Threat String"
+          }
+        },
+        "type": "object",
+        "required": [
+          "threat_string"
+        ],
+        "title": "ThreatData"
+      },
+      "TriageRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity",
+            "default": "high"
+          },
+          "mitre_technique": {
+            "type": "string",
+            "title": "Mitre Technique",
+            "default": "T1071.001"
+          },
+          "src_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Src Ip"
+          },
+          "ai_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "TriageRequest"
+      },
+      "TwoFACode": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "TwoFACode"
+      },
+      "UserCreate": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "UserCreate"
       },
       "ValidationError": {
-        "title": "ValidationError",
-        "required": ["loc", "msg", "type"],
-        "type": "object",
         "properties": {
           "loc": {
             "items": {
@@ -475,20 +1305,22 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          }
-        }
-      }
-    },
-    "securitySchemes": {
-      "OAuth2PasswordBearer": {
-        "type": "oauth2",
-        "flows": {
-          "password": {
-            "scopes": {},
-            "tokenUrl": "api/auth/token"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
           }
         },
-        "description": "OAuth2 Password Bearer Token"
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       }
     }
   }

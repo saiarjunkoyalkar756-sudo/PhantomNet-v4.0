@@ -1208,3 +1208,21 @@ def _reject_telemetry_nonce_update(_mapper, _connection, _target) -> None:
 @event.listens_for(TelemetrySignatureNonceRow, "before_delete")
 def _reject_telemetry_nonce_delete(_mapper, _connection, _target) -> None:
     raise RuntimeError("Accepted telemetry signature nonces are immutable and cannot be deleted through the application ORM.")
+
+
+class SiemLogRow(Base):
+    """Tenant-scoped normalized SIEM log entry persisted across restarts."""
+
+    __tablename__ = "siem_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    source_format = Column(String, nullable=False, index=True)
+    event_type = Column(String, nullable=False, index=True)
+    severity = Column(String, nullable=False, index=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False, index=True)
+    src_ip = Column(String, nullable=True, index=True)
+    actor = Column(String, nullable=True, index=True)
+    action = Column(String, nullable=True, index=True)
+    message = Column(String, nullable=False, default="")
+    attributes = Column(JSONB, nullable=False, default=dict)

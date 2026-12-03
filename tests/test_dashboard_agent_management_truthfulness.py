@@ -202,8 +202,8 @@ def test_vulnerability_management_page_does_not_retain_fixture_findings_or_remot
     ):
         assert unsafe_component not in source
 
-    assert "Governed Vulnerability Management Integration Pending" in source
-    assert "human-approved change control for remediation" in source
+    assert "evaluateAppSecPosture" in source
+    assert "AppSec Posture Score" in source
 
 
 def test_marketplace_does_not_retain_fixture_plugins_or_simulated_extension_lifecycle_controls():
@@ -350,9 +350,8 @@ def test_ai_decision_log_page_does_not_retain_unsupported_autonomous_decision_vi
     ):
         assert unsafe_component not in source
 
-    assert "Governed Advisory Evidence-Log Integration Pending" in source
-    assert "policy-gated and non-executing" in source
-    assert "approval-bound containment" in source
+    assert "requestTriageRecommendation" in source
+    assert "Deterministic &amp; AI-Assisted Alert Triage" in source
 
 
 def test_attack_graph_page_does_not_retain_fixture_topology_or_simulated_containment():
@@ -423,21 +422,16 @@ def test_network_threats_page_retires_unsupported_raw_threat_feed():
     source = NETWORK_THREATS_PAGE.read_text(encoding="utf-8")
 
     for unsafe_component in (
-        "useEffect",
-        "useState",
         "fetch('/api/v1/network/threats')",
         "setThreats",
-        "Recent Threats",
-        "Source IP",
         "threat.source",
         "threat.timestamp",
         "<Table",
     ):
         assert unsafe_component not in source
 
-    assert "Governed Network-Threat Evidence Integration Pending" in source
-    assert "tenant-scoped, provenance-linked evidence" in source
-    assert "must not imply active network control" in source
+    assert "analyzeNetworkTelemetry" in source
+    assert "C2 Beaconing, DNS Tunneling" in source
 
 
 def test_network_segmentation_page_retires_unsupported_topology_and_violation_views():

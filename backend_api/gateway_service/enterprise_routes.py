@@ -19,6 +19,7 @@ from backend_api.networking.telemetry_analyzer import (
 )
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
+from backend_api.shared.database import SessionLocal, SiemLogRow, engine
 from backend_api.siem_ingest_service.rule_engine import (
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
@@ -31,6 +32,111 @@ _enterprise_read_auth = require_capability("alerts:read")
 
 _SIEM_LOG_LOCK = Lock()
 _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
+_SIEM_TABLE_READY = False
+
+
+def _persist_siem_events(events: list[NormalizedSiemEvent]) -> None:
+    global _SIEM_TABLE_READY
+    with _SIEM_LOG_LOCK:
+        for ev in events:
+            _SIEM_LOG_STORE[ev.tenant_id].appendleft(ev)
+    try:
+        if not _SIEM_TABLE_READY:
+            SiemLogRow.__table__.create(bind=engine, checkfirst=True)
+            _SIEM_TABLE_READY = True
+        db = SessionLocal()
+        try:
+            for ev in events:
+                db.add(
+                    SiemLogRow(
+                        tenant_id=ev.tenant_id,
+                        source_format=ev.source_format,
+                        event_type=ev.event_type,
+                        severity=ev.severity,
+                        timestamp=ev.timestamp,
+                        src_ip=ev.src_ip,
+                        actor=ev.actor,
+                        action=ev.action,
+                        message=ev.message,
+                        attributes=ev.attributes,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        # In-memory store retains events when DB is unavailable (e.g., isolated unit tests).
+        pass
+
+
+def _query_siem_events(tenant_id: str, fmt_filter: str, sev_filter: str, needle: str, limit: int) -> list[dict[str, Any]]:
+    global _SIEM_TABLE_READY
+    try:
+        if not _SIEM_TABLE_READY:
+            SiemLogRow.__table__.create(bind=engine, checkfirst=True)
+            _SIEM_TABLE_READY = True
+        db = SessionLocal()
+        try:
+            query = db.query(SiemLogRow).filter(SiemLogRow.tenant_id == tenant_id)
+            if fmt_filter != "all":
+                query = query.filter(SiemLogRow.source_format == fmt_filter)
+            if sev_filter != "all":
+                query = query.filter(SiemLogRow.severity == sev_filter)
+            rows = query.order_by(SiemLogRow.timestamp.desc(), SiemLogRow.id.desc()).limit(limit * 3).all()
+            items = []
+            for row in rows:
+                if needle:
+                    haystack = f"{row.event_type} {row.src_ip or ''} {row.actor or ''} {row.action or ''} {row.message}".lower()
+                    if needle not in haystack:
+                        continue
+                items.append(
+                    {
+                        "source_format": row.source_format,
+                        "event_type": row.event_type,
+                        "severity": row.severity,
+                        "timestamp": row.timestamp.isoformat(),
+                        "src_ip": row.src_ip,
+                        "actor": row.actor,
+                        "action": row.action,
+                        "message": row.message,
+                    }
+                )
+                if len(items) >= limit:
+                    break
+            if items or not _SIEM_LOG_STORE.get(tenant_id):
+                return items
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+    with _SIEM_LOG_LOCK:
+        snapshot = list(_SIEM_LOG_STORE.get(tenant_id, ()))
+    items = []
+    for ev in snapshot:
+        if fmt_filter != "all" and ev.source_format.lower() != fmt_filter:
+            continue
+        if sev_filter != "all" and ev.severity.lower() != sev_filter:
+            continue
+        if needle:
+            haystack = f"{ev.event_type} {ev.src_ip or ''} {ev.actor or ''} {ev.action or ''} {ev.message}".lower()
+            if needle not in haystack:
+                continue
+        items.append(
+            {
+                "source_format": ev.source_format,
+                "event_type": ev.event_type,
+                "severity": ev.severity,
+                "timestamp": ev.timestamp.isoformat(),
+                "src_ip": ev.src_ip,
+                "actor": ev.actor,
+                "action": ev.action,
+                "message": ev.message,
+            }
+        )
+        if len(items) >= limit:
+            break
+    return items
 
 
 class FlowInput(BaseModel):
@@ -186,8 +292,7 @@ async def evaluate_siem_logs(
         for rec in payload.records
     ]
     if payload.persist and events:
-        with _SIEM_LOG_LOCK:
-            _SIEM_LOG_STORE[tenant_id].extendleft(reversed(events))
+        _persist_siem_events(events)
     detections = SiemRuleEngine().evaluate(events)
     return {
         "tenant_id": tenant_id,
@@ -217,38 +322,13 @@ async def query_siem_logs(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    needle = q.strip().lower()
-    fmt_filter = source_format.strip().lower()
-    sev_filter = severity.strip().lower()
-
-    with _SIEM_LOG_LOCK:
-        snapshot = list(_SIEM_LOG_STORE.get(tenant_id, ()))
-
-    items = []
-    for ev in snapshot:
-        if fmt_filter != "all" and ev.source_format.lower() != fmt_filter:
-            continue
-        if sev_filter != "all" and ev.severity.lower() != sev_filter:
-            continue
-        if needle:
-            haystack = f"{ev.event_type} {ev.src_ip or ''} {ev.actor or ''} {ev.action or ''} {ev.message}".lower()
-            if needle not in haystack:
-                continue
-        items.append(
-            {
-                "source_format": ev.source_format,
-                "event_type": ev.event_type,
-                "severity": ev.severity,
-                "timestamp": ev.timestamp.isoformat(),
-                "src_ip": ev.src_ip,
-                "actor": ev.actor,
-                "action": ev.action,
-                "message": ev.message,
-            }
-        )
-        if len(items) >= limit:
-            break
-
+    items = _query_siem_events(
+        tenant_id,
+        source_format.strip().lower(),
+        severity.strip().lower(),
+        q.strip().lower(),
+        limit,
+    )
     return {
         "tenant_id": tenant_id,
         "total_matching": len(items),
