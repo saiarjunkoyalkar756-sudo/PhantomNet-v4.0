@@ -146,5 +146,23 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             assert triage_data["priority"] == "P1"
             assert triage_data["ai_enabled"] is False
             assert triage_data["recommended_action"] == "block_indicator"
+
+            cloud_resp = client.post(
+                "/api/enterprise/cloud/posture",
+                json={
+                    "resources": [
+                        {
+                            "provider": "aws",
+                            "resource_type": "s3_bucket",
+                            "resource_id": "public-bucket",
+                            "public_access": True,
+                            "encrypted": False,
+                        }
+                    ]
+                },
+            )
+            assert cloud_resp.status_code == 200
+            assert cloud_resp.json()["data"]["score"] == 60
+            assert cloud_resp.json()["data"]["grade"] == "C"
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

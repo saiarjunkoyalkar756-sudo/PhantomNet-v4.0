@@ -62,3 +62,6 @@ export const requestTriageRecommendation = async ({
       ai_enabled: aiEnabled,
     }),
   );
+
+export const evaluateCloudPosture = async ({ resources = [] }) =>
+  unwrap(await api.post('/enterprise/cloud/posture', { resources }));

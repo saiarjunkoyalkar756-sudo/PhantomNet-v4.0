@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
+from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.networking.telemetry_analyzer import (
     DnsQueryRecord,
     FlowRecord,
@@ -238,6 +239,21 @@ class TriageRequest(BaseModel):
     mitre_technique: str = "T1071.001"
     src_ip: str | None = None
     ai_enabled: bool | None = None
+
+
+class CloudResourceInput(BaseModel):
+    provider: str = "aws"
+    resource_type: str = "s3_bucket"
+    resource_id: str
+    public_access: bool = False
+    encrypted: bool = True
+    imdsv2_required: bool = True
+    wildcard_admin: bool = False
+    privileged_container: bool = False
+
+
+class CloudPostureRequest(BaseModel):
+    resources: list[CloudResourceInput] = Field(default_factory=list)
 
 
 @router.post("/network/analyze")
@@ -506,3 +522,33 @@ async def triage_alert(
         src_ip=payload.src_ip,
     )
     return asdict(rec)
+
+
+@router.post("/cloud/posture")
+async def evaluate_cloud_posture(
+    payload: CloudPostureRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    report = CloudPostureEngine().evaluate(
+        [
+            CloudResourceSpec(
+                provider=r.provider,
+                resource_type=r.resource_type,
+                resource_id=r.resource_id,
+                public_access=r.public_access,
+                encrypted=r.encrypted,
+                imdsv2_required=r.imdsv2_required,
+                wildcard_admin=r.wildcard_admin,
+                privileged_container=r.privileged_container,
+            )
+            for r in payload.resources
+        ]
+    )
+    return {
+        "tenant_id": tenant_id,
+        "score": report.score,
+        "grade": report.grade,
+        "total_resources": report.total_resources,
+        "findings": [asdict(f) for f in report.findings],
+    }

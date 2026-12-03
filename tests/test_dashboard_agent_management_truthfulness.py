@@ -290,8 +290,8 @@ def test_cloud_security_page_does_not_retain_caller_credentials_or_retired_cloud
     ):
         assert unsafe_component not in source
 
-    assert "Governed Cloud Security Integration Pending" in source
-    assert "authorized credentials held outside the client" in source
+    assert "evaluateCloudPosture" in source
+    assert "Cloud Posture Score" in source
 
 
 def test_soar_page_does_not_retain_fixture_playbooks_or_simulated_containment_controls():
