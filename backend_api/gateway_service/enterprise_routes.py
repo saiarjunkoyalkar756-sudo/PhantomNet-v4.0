@@ -24,7 +24,7 @@ from backend_api.networking.telemetry_analyzer import (
 from backend_api.sandbox_service.static_analyzer import inspect_artifact_statically
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
-from backend_api.shared.database import SessionLocal, SiemLogRow, SiemRuleRow, engine
+from backend_api.shared.database import AgentInventoryRow, SessionLocal, SiemLogRow, SiemRuleRow, engine
 from backend_api.siem_ingest_service.rule_engine import (
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
@@ -49,6 +49,7 @@ def _ensure_siem_tables() -> None:
     if not _SIEM_TABLE_READY:
         SiemLogRow.__table__.create(bind=engine, checkfirst=True)
         SiemRuleRow.__table__.create(bind=engine, checkfirst=True)
+        AgentInventoryRow.__table__.create(bind=engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
@@ -678,6 +679,7 @@ async def record_enterprise_agent_heartbeat(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    now = datetime.now(timezone.utc)
     record = {
         "tenant_id": tenant_id,
         "agent_id": payload.agent_id.strip(),
@@ -686,18 +688,81 @@ async def record_enterprise_agent_heartbeat(
         "agent_version": payload.agent_version.strip(),
         "ip_address": payload.ip_address.strip(),
         "status": payload.status.strip().lower(),
-        "last_seen": datetime.now(timezone.utc).isoformat(),
+        "last_seen": now.isoformat(),
     }
     with _SIEM_LOG_LOCK:
         _AGENT_INVENTORY[tenant_id][record["agent_id"]] = record
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            existing = (
+                db.query(AgentInventoryRow)
+                .filter(AgentInventoryRow.tenant_id == tenant_id, AgentInventoryRow.agent_id == record["agent_id"])
+                .first()
+            )
+            if existing:
+                existing.hostname = record["hostname"]
+                existing.os_family = record["os_family"]
+                existing.agent_version = record["agent_version"]
+                existing.ip_address = record["ip_address"]
+                existing.status = record["status"]
+                existing.last_seen = now
+            else:
+                db.add(
+                    AgentInventoryRow(
+                        tenant_id=tenant_id,
+                        agent_id=record["agent_id"],
+                        hostname=record["hostname"],
+                        os_family=record["os_family"],
+                        agent_version=record["agent_version"],
+                        ip_address=record["ip_address"],
+                        status=record["status"],
+                        last_seen=now,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return record
 
 
 @router.get("/agents/inventory")
 async def list_enterprise_agents(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        agents = list(_AGENT_INVENTORY.get(tenant_id, {}).values())
+    agents: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(AgentInventoryRow)
+                .filter(AgentInventoryRow.tenant_id == tenant_id)
+                .order_by(AgentInventoryRow.last_seen.desc())
+                .all()
+            )
+            agents = [
+                {
+                    "tenant_id": r.tenant_id,
+                    "agent_id": r.agent_id,
+                    "hostname": r.hostname,
+                    "os_family": r.os_family,
+                    "agent_version": r.agent_version,
+                    "ip_address": r.ip_address,
+                    "status": r.status,
+                    "last_seen": r.last_seen.isoformat(),
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        agents = []
+    if not agents:
+        with _SIEM_LOG_LOCK:
+            agents = list(_AGENT_INVENTORY.get(tenant_id, {}).values())
     return {
         "tenant_id": tenant_id,
         "total_agents": len(agents),

@@ -1244,3 +1244,20 @@ class SiemRuleRow(Base):
     field_contains = Column(JSONB, nullable=False, default=dict)
     enabled = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class AgentInventoryRow(Base):
+    """Tenant-scoped endpoint agent heartbeat & posture record."""
+
+    __tablename__ = "agent_inventory"
+    __table_args__ = (UniqueConstraint("tenant_id", "agent_id", name="uq_agent_inventory_tenant_agent"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    agent_id = Column(String, nullable=False, index=True)
+    hostname = Column(String, nullable=False)
+    os_family = Column(String, nullable=False, default="linux")
+    agent_version = Column(String, nullable=False, default="4.0.0")
+    ip_address = Column(String, nullable=False, default="127.0.0.1")
+    status = Column(String, nullable=False, default="online")
+    last_seen = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
