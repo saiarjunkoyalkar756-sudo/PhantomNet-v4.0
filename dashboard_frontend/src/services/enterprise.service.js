@@ -117,3 +117,12 @@ export const registerEnterpriseAgentHeartbeat = async ({
       status,
     }),
   );
+
+export const analyzeAttackPaths = async ({ sourceNode, targetNode, edges = [] }) =>
+  unwrap(
+    await api.post('/enterprise/attack-graph/paths', {
+      source_node: sourceNode,
+      target_node: targetNode,
+      edges,
+    }),
+  );

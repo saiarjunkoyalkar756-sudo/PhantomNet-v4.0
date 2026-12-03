@@ -1,31 +1,150 @@
-import { motion } from 'framer-motion';
-import React from 'react';
-import PageHeader from '@/components/shared/PageHeader';
+import { useState } from 'react';
+import { GitBranch, ArrowRight } from 'lucide-react';
 
-const MotionDiv = motion.div;
+import { analyzeAttackPaths } from '@/services/enterprise.service';
+import StatusPill from '@/features/governed-response/StatusPill';
 
-const AttackGraphPage = () => (
-  <MotionDiv
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.5 }}
-    className="h-full flex flex-col space-y-6"
-  >
-    <PageHeader
-      title="ATTACK-PATH ANALYSIS"
-      subtitle="Fixture lateral-movement graphs, risk assertions, segmentation findings, and node-containment controls are retired pending governed analysis and containment integration."
-    />
+const DEFAULT_EDGES = 'ingress-lb -> api-pod\napi-pod -> worker-pod\nworker-pod -> vault-db\napi-pod -> redis-cache';
 
-    <section className="bg-panel-solid/70 backdrop-blur-md border border-border rounded-xl p-6">
-      <h2 className="text-lg font-semibold text-primary">Governed Attack-Path and Containment Integration Pending</h2>
-      <p className="mt-3 text-sm text-text-secondary leading-6">
-        This dashboard does not display attack paths, relationship topology, asset risk, compromise status, segmentation violations, blast-radius estimates, or containment results. The legacy page used fixture data and local simulated isolation, which could be mistaken for tenant-authorized evidence or executed defensive action.
-      </p>
-      <p className="mt-3 text-sm text-text-secondary leading-6">
-        The separately protected attack-path analysis and governed containment control planes remain the only supported boundaries. Any future dashboard integration must use tenant-scoped, provenance-linked results; distinguish graph hypotheses from verified evidence; and retain request, human approval, HMAC-signed audit, controlled execution, verification, and rollback without automatic high-impact containment.
-      </p>
-    </section>
-  </MotionDiv>
-);
+const AttackGraphPage = () => {
+  const [sourceNode, setSourceNode] = useState('ingress-lb');
+  const [targetNode, setTargetNode] = useState('vault-db');
+  const [edgesText, setEdgesText] = useState(DEFAULT_EDGES);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const handleAnalyze = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const edges = edgesText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [src, dst] = line.split('->').map((p) => p.trim());
+          return src && dst ? { source: src, target: dst } : null;
+        })
+        .filter(Boolean);
+      const res = await analyzeAttackPaths({
+        sourceNode: sourceNode.trim(),
+        targetNode: targetNode.trim(),
+        edges,
+      });
+      setResult(res);
+    } catch (err) {
+      setError(err?.message || 'Unable to analyze attack paths.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-4 p-4 md:p-6 lg:p-8">
+      <div>
+        <p className="soc-eyebrow">Attack Path Engine</p>
+        <h1 className="mt-0.5 text-[20px] font-semibold text-[var(--soc-text)]">
+          Lateral Movement &amp; Blast Radius Analyzer
+        </h1>
+        <p className="text-[13px] text-[var(--soc-muted)]">
+          Compute shortest reachability paths and blast-radius exposure across tenant infrastructure edges.
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] px-4 py-3 text-xs text-[var(--soc-sev-critical)]">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <form onSubmit={handleAnalyze} className="soc-card space-y-3 p-5 text-xs">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--soc-text)]">
+            <GitBranch size={16} />
+            Graph Topology Input
+          </h2>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1">
+              <span className="text-[var(--soc-muted)]">Entry Node</span>
+              <input
+                value={sourceNode}
+                onChange={(e) => setSourceNode(e.target.value)}
+                className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[var(--soc-muted)]">Target Node</span>
+              <input
+                value={targetNode}
+                onChange={(e) => setTargetNode(e.target.value)}
+                className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono"
+              />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[var(--soc-muted)]">Edges (source -&gt; target, one per line)</span>
+            <textarea
+              rows={5}
+              value={edgesText}
+              onChange={(e) => setEdgesText(e.target.value)}
+              className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] p-2.5 font-mono text-[11px]"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded-lg bg-[var(--soc-blue)] px-3 py-2 font-semibold text-white hover:opacity-90"
+          >
+            {loading ? 'Calculating...' : 'Calculate Attack Path'}
+          </button>
+        </form>
+
+        <section className="soc-card p-5 lg:col-span-2">
+          {!result ? (
+            <p className="py-12 text-center text-xs text-[var(--soc-faint)]">
+              Submit topology edges to calculate shortest lateral-movement path and blast radius.
+            </p>
+          ) : (
+            <div className="space-y-4 text-xs">
+              <div className="flex items-center justify-between rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] p-4">
+                <div>
+                  <p className="text-[var(--soc-muted)]">Reachability Status</p>
+                  <p className="mt-0.5 text-sm font-semibold text-[var(--soc-text)]">
+                    {result.reachable ? `Reachable in ${result.hop_count} hops` : 'Target Isolated'}
+                  </p>
+                </div>
+                <StatusPill status={result.reachable ? 'high' : 'ok'} />
+              </div>
+              {result.reachable && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--soc-line)] p-3 font-mono">
+                  {(result.shortest_path || []).map((node, idx) => (
+                    <span key={node} className="inline-flex items-center gap-2">
+                      <span className="rounded border border-[var(--soc-line)] px-2 py-0.5">{node}</span>
+                      {idx < result.shortest_path.length - 1 && <ArrowRight size={12} />}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div>
+                <p className="mb-1.5 font-semibold text-[var(--soc-text)]">
+                  Reachable Blast Radius ({(result.blast_radius_nodes || []).length} nodes)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(result.blast_radius_nodes || []).map((n) => (
+                    <span key={n} className="rounded border border-[var(--soc-line)] px-2 py-0.5 font-mono text-[11px]">
+                      {n}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};
 
 export default AttackGraphPage;

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
+from backend_api.attack_graph_engine.path_analyzer import GraphEdge, analyze_attack_graph
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
 from backend_api.forensics_engine.custody_verifier import verify_forensic_artifact
@@ -286,6 +287,18 @@ class AgentHeartbeatRequest(BaseModel):
     agent_version: str = "4.0.0"
     ip_address: str = "127.0.0.1"
     status: str = "online"
+
+
+class GraphEdgeInput(BaseModel):
+    source: str = Field(min_length=1, max_length=120)
+    target: str = Field(min_length=1, max_length=120)
+    relation: str = "reachable"
+
+
+class AttackGraphPathsRequest(BaseModel):
+    source_node: str = Field(min_length=1, max_length=120)
+    target_node: str = Field(min_length=1, max_length=120)
+    edges: list[GraphEdgeInput] = Field(default_factory=list)
 
 
 @router.post("/network/analyze")
@@ -670,4 +683,21 @@ async def list_enterprise_agents(current_user=Depends(_enterprise_read_auth)):
         "tenant_id": tenant_id,
         "total_agents": len(agents),
         "agents": agents,
+    }
+
+
+@router.post("/attack-graph/paths")
+async def analyze_enterprise_attack_paths(
+    payload: AttackGraphPathsRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    res = analyze_attack_graph(
+        edges=[GraphEdge(source=e.source.strip(), target=e.target.strip(), relation=e.relation) for e in payload.edges],
+        source_node=payload.source_node.strip(),
+        target_node=payload.target_node.strip(),
+    )
+    return {
+        "tenant_id": tenant_id,
+        **asdict(res),
     }

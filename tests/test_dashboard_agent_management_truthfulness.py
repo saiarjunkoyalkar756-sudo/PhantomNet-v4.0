@@ -371,9 +371,8 @@ def test_attack_graph_page_does_not_retain_fixture_topology_or_simulated_contain
     ):
         assert unsafe_component not in source
 
-    assert "Governed Attack-Path and Containment Integration Pending" in source
-    assert "HMAC-signed audit" in source
-    assert "without automatic high-impact containment" in source
+    assert "analyzeAttackPaths" in source
+    assert "Lateral Movement" in source
 
 
 def test_siem_page_retires_direct_legacy_phantomql_search_client():
