@@ -18,6 +18,9 @@ vi.mock('@/services/governedResponse.service', () => ({
   rollbackContainmentRequest: vi.fn(),
   verifyContainmentAudit: vi.fn(),
   evaluateDefenseDetection: vi.fn(),
+  fetchAutoResponsePolicy: vi.fn().mockResolvedValue({ mode: 'off', kill_switch_active: false, dry_run: false }),
+  updateAutoResponsePolicy: vi.fn().mockResolvedValue({ mode: 'auto-execute', kill_switch_active: false, dry_run: false }),
+  triggerAutoResponseKillSwitch: vi.fn().mockResolvedValue({ mode: 'off', kill_switch_active: true }),
 }));
 
 describe('LifecycleStepper', () => {

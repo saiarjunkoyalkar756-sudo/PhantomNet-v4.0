@@ -15,3 +15,7 @@ export const verifyContainmentAudit = () => request({ method: 'get', url: '/audi
 export const fetchDefensePolicies = () => request({ method: 'get', url: '/autonomous-defense/policies' });
 export const fetchDefenseDecisions = () => request({ method: 'get', url: '/autonomous-defense/decisions' });
 export const evaluateDefenseDetection = (detectionId) => request({ method: 'post', url: `/autonomous-defense/detections/${detectionId}/evaluate` });
+
+export const fetchAutoResponsePolicy = () => request({ method: 'get', url: '/auto-response/policy' });
+export const updateAutoResponsePolicy = (payload) => request({ method: 'put', url: '/auto-response/policy', data: payload });
+export const triggerAutoResponseKillSwitch = () => request({ method: 'post', url: '/auto-response/kill-switch' });

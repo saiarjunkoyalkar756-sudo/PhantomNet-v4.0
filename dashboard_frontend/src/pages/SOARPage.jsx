@@ -10,16 +10,20 @@ import {
   decideContainmentRequest,
   evaluateDefenseDetection,
   executeContainmentRequest,
+  fetchAutoResponsePolicy,
   fetchContainmentPreflight,
   fetchContainmentRequests,
   fetchDefensePolicies,
   rollbackContainmentRequest,
+  triggerAutoResponseKillSwitch,
+  updateAutoResponsePolicy,
   verifyContainmentAudit,
 } from '@/services/governedResponse.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 import LifecycleStepper from '@/features/governed-response/LifecycleStepper';
 import AuditChainPanel from '@/features/governed-response/AuditChainPanel';
 import ConfirmActionDialog from '@/features/governed-response/ConfirmActionDialog';
+import AutoResponseControlPanel from '@/features/governed-response/AutoResponseControlPanel';
 import useAuthStore from '@/store/authStore';
 
 const MetricCard = ({ icon: Icon, label, value, detail, tone = 'blue' }) => {
@@ -53,6 +57,7 @@ const SOARPage = () => {
   const currentUser = useAuthStore((s) => s.user);
   const [requests, setRequests] = useState([]);
   const [policies, setPolicies] = useState([]);
+  const [autoPolicy, setAutoPolicy] = useState(null);
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [preflight, setPreflight] = useState(null);
   const [auditVerification, setAuditVerification] = useState(null);
@@ -106,13 +111,15 @@ const SOARPage = () => {
   const loadWorkspace = async ({ refresh = false } = {}) => {
     if (refresh) setIsRefreshing(true);
     try {
-      const [requestData, policyData] = await Promise.all([
+      const [requestData, policyData, autoData] = await Promise.all([
         fetchContainmentRequests(),
-        fetchDefensePolicies(),
+        fetchDefensePolicies().catch(() => []),
+        fetchAutoResponsePolicy().catch(() => null),
       ]);
       const reqList = Array.isArray(requestData) ? requestData : [];
       setRequests(reqList);
       setPolicies(Array.isArray(policyData) ? policyData : []);
+      if (autoData) setAutoPolicy(autoData);
       setSelectedRequestId((current) =>
         current && reqList.some((request) => request.request_id === current)
           ? current
@@ -259,6 +266,31 @@ const SOARPage = () => {
         <MetricCard icon={ShieldCheck} label="Approved" value={approvedCount} detail="Ready for governed execution" tone="teal" />
         <MetricCard icon={Sparkles} label="Defense policies" value={policies.length} detail="Active advisory policies" tone="blue" />
       </div>
+
+      <AutoResponseControlPanel
+        policy={autoPolicy}
+        loading={isLoading}
+        onSave={async (payload) => {
+          setIsLoading(true);
+          try {
+            setAutoPolicy(await updateAutoResponsePolicy(payload));
+          } catch (err) {
+            setError(err.message || 'Failed to update auto-response policy.');
+          } finally {
+            setIsLoading(false);
+          }
+        }}
+        onKillSwitch={async () => {
+          setIsLoading(true);
+          try {
+            setAutoPolicy(await triggerAutoResponseKillSwitch());
+          } catch (err) {
+            setError(err.message || 'Failed to trigger kill switch.');
+          } finally {
+            setIsLoading(false);
+          }
+        }}
+      />
 
       <div className="grid gap-4 xl:grid-cols-[1.08fr_0.92fr]">
         <section className="soc-card overflow-hidden">

@@ -117,3 +117,31 @@ def test_dry_run_and_separation_of_duties():
 
     assert engine.can_policy_approve("policy:pol-2", "policy:pol-3") is False
     assert engine.can_policy_approve("policy:pol-2", "analyst-bob") is True
+
+
+def test_auto_response_api_endpoints():
+    import asyncio
+    from types import SimpleNamespace
+    from backend_api.soar_engine.governed_api import (
+        AutoResponsePolicyUpdate,
+        get_auto_response_policy,
+        update_auto_response_policy,
+        trigger_auto_response_kill_switch,
+    )
+
+    user = SimpleNamespace(tenant_id="tenant-api-1", username="admin-1", role="admin")
+    res = asyncio.run(get_auto_response_policy(current_user=user))
+    assert res["data"]["mode"] == "off"
+
+    updated = asyncio.run(
+        update_auto_response_policy(
+            AutoResponsePolicyUpdate(mode="auto-execute", dry_run=True),
+            current_user=user,
+        )
+    )
+    assert updated["data"]["mode"] == "auto-execute"
+    assert updated["data"]["dry_run"] is True
+
+    killed = asyncio.run(trigger_auto_response_kill_switch(current_user=user))
+    assert killed["data"]["mode"] == "off"
+    assert killed["data"]["kill_switch_active"] is True

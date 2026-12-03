@@ -698,9 +698,56 @@ async def gateway_dashboard_summary(
 if governed_soar_router is not None:
     app.include_router(governed_soar_router, prefix="/api/soar")
 else:
+    from backend_api.soar_engine.auto_response_tier import AutoResponseTierEngine
+    _gw_auto_engine = AutoResponseTierEngine()
+
     @app.get("/api/soar/governed-containment/requests")
     async def fallback_containment_requests(current_user: User = Depends(require_capability("alerts:read"))):
         return {"success": True, "data": []}
+
+    @app.get("/api/soar/governed-containment/auto-response/policy")
+    async def fallback_get_auto_policy(current_user: User = Depends(require_capability("alerts:read"))):
+        p = _gw_auto_engine.get_policy(str(getattr(current_user, "tenant_id", None) or "default"))
+        return {
+            "success": True,
+            "data": {
+                "tenant_id": p.tenant_id,
+                "mode": p.mode,
+                "kill_switch_active": p.kill_switch_active,
+                "dry_run": p.dry_run,
+                "min_confidence": p.min_confidence,
+                "default_block_ttl_seconds": p.default_block_ttl_seconds,
+            },
+        }
+
+    @app.put("/api/soar/governed-containment/auto-response/policy")
+    async def fallback_put_auto_policy(payload: dict, current_user: User = Depends(require_capability("response:approve"))):
+        tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+        p = _gw_auto_engine.get_policy(tenant_id)
+        mode = payload.get("mode", p.mode)
+        if mode not in ("off", "recommend", "auto-execute"):
+            raise HTTPException(status_code=422, detail="Invalid auto-response mode")
+        p.mode = mode
+        p.dry_run = bool(payload.get("dry_run", p.dry_run))
+        if mode != "off":
+            p.kill_switch_active = False
+        _gw_auto_engine.set_policy(p)
+        return {
+            "success": True,
+            "data": {
+                "tenant_id": p.tenant_id,
+                "mode": p.mode,
+                "kill_switch_active": p.kill_switch_active,
+                "dry_run": p.dry_run,
+                "min_confidence": p.min_confidence,
+                "default_block_ttl_seconds": p.default_block_ttl_seconds,
+            },
+        }
+
+    @app.post("/api/soar/governed-containment/auto-response/kill-switch")
+    async def fallback_auto_kill_switch(current_user: User = Depends(require_capability("response:approve"))):
+        p = _gw_auto_engine.trigger_kill_switch(str(getattr(current_user, "tenant_id", None) or "default"))
+        return {"success": True, "data": {"tenant_id": p.tenant_id, "mode": p.mode, "kill_switch_active": p.kill_switch_active}}
 
 
 @app.get("/api/alerts")

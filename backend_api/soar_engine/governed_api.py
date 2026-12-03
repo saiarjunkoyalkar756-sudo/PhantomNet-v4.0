@@ -614,3 +614,75 @@ async def list_containment_requests(
         d["audit_signed"] = derive_audit_signed(req_records)
         payload.append(d)
     return success_response(data=payload)
+
+
+from backend_api.soar_engine.auto_response_tier import AutoResponseTierEngine
+
+auto_response_tier_engine = AutoResponseTierEngine()
+
+
+class AutoResponsePolicyUpdate(BaseModel):
+    mode: str = Field(pattern="^(off|recommend|auto-execute)$")
+    dry_run: bool = False
+    min_confidence: float = Field(default=0.85, ge=0.5, le=1.0)
+    default_block_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+
+
+@router.get("/auto-response/policy")
+async def get_auto_response_policy(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    p = auto_response_tier_engine.get_policy(str(current_user.tenant_id))
+    return success_response(
+        data={
+            "tenant_id": p.tenant_id,
+            "mode": p.mode,
+            "kill_switch_active": p.kill_switch_active,
+            "dry_run": p.dry_run,
+            "min_confidence": p.min_confidence,
+            "min_evidence_count": p.min_evidence_count,
+            "default_block_ttl_seconds": p.default_block_ttl_seconds,
+            "per_tenant_hourly_cap": p.per_tenant_hourly_cap,
+            "circuit_breaker_threshold": p.circuit_breaker_threshold,
+        }
+    )
+
+
+@router.put("/auto-response/policy")
+async def update_auto_response_policy(
+    body: AutoResponsePolicyUpdate,
+    current_user: User = Depends(require_capability("response:approve")),
+):
+    tenant_id = str(current_user.tenant_id)
+    existing = auto_response_tier_engine.get_policy(tenant_id)
+    existing.mode = body.mode  # type: ignore[assignment]
+    existing.dry_run = body.dry_run
+    existing.min_confidence = body.min_confidence
+    existing.default_block_ttl_seconds = body.default_block_ttl_seconds
+    if body.mode != "off":
+        existing.kill_switch_active = False
+    auto_response_tier_engine.set_policy(existing)
+    return success_response(
+        data={
+            "tenant_id": existing.tenant_id,
+            "mode": existing.mode,
+            "kill_switch_active": existing.kill_switch_active,
+            "dry_run": existing.dry_run,
+            "min_confidence": existing.min_confidence,
+            "default_block_ttl_seconds": existing.default_block_ttl_seconds,
+        }
+    )
+
+
+@router.post("/auto-response/kill-switch")
+async def trigger_auto_response_kill_switch(
+    current_user: User = Depends(require_capability("response:approve")),
+):
+    p = auto_response_tier_engine.trigger_kill_switch(str(current_user.tenant_id))
+    return success_response(
+        data={
+            "tenant_id": p.tenant_id,
+            "mode": p.mode,
+            "kill_switch_active": p.kill_switch_active,
+        }
+    )
