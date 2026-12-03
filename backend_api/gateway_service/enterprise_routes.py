@@ -38,6 +38,7 @@ _enterprise_read_auth = require_capability("alerts:read")
 _SIEM_LOG_LOCK = Lock()
 _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
 _CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
+_AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _SIEM_TABLE_READY = False
 
 
@@ -276,6 +277,15 @@ class ForensicsVerifyRequest(BaseModel):
     artifact_name: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1, max_length=50000)
     expected_sha256: str | None = None
+
+
+class AgentHeartbeatRequest(BaseModel):
+    agent_id: str = Field(min_length=2, max_length=120)
+    hostname: str = Field(min_length=1, max_length=200)
+    os_family: str = "linux"
+    agent_version: str = "4.0.0"
+    ip_address: str = "127.0.0.1"
+    status: str = "online"
 
 
 @router.post("/network/analyze")
@@ -627,4 +637,37 @@ async def verify_forensics(
     return {
         "tenant_id": tenant_id,
         **asdict(res),
+    }
+
+
+@router.post("/agents/heartbeat")
+async def record_enterprise_agent_heartbeat(
+    payload: AgentHeartbeatRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    record = {
+        "tenant_id": tenant_id,
+        "agent_id": payload.agent_id.strip(),
+        "hostname": payload.hostname.strip(),
+        "os_family": payload.os_family.strip().lower(),
+        "agent_version": payload.agent_version.strip(),
+        "ip_address": payload.ip_address.strip(),
+        "status": payload.status.strip().lower(),
+        "last_seen": datetime.now(timezone.utc).isoformat(),
+    }
+    with _SIEM_LOG_LOCK:
+        _AGENT_INVENTORY[tenant_id][record["agent_id"]] = record
+    return record
+
+
+@router.get("/agents/inventory")
+async def list_enterprise_agents(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        agents = list(_AGENT_INVENTORY.get(tenant_id, {}).values())
+    return {
+        "tenant_id": tenant_id,
+        "total_agents": len(agents),
+        "agents": agents,
     }

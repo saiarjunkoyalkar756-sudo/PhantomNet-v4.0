@@ -96,3 +96,24 @@ export const verifyForensicCustody = async ({ artifactName, content, expectedSha
       expected_sha256: expectedSha256 || null,
     }),
   );
+
+export const fetchEnterpriseAgents = async () => unwrap(await api.get('/enterprise/agents/inventory'));
+
+export const registerEnterpriseAgentHeartbeat = async ({
+  agentId,
+  hostname,
+  osFamily = 'linux',
+  agentVersion = '4.0.0',
+  ipAddress = '127.0.0.1',
+  status = 'online',
+}) =>
+  unwrap(
+    await api.post('/enterprise/agents/heartbeat', {
+      agent_id: agentId,
+      hostname,
+      os_family: osFamily,
+      agent_version: agentVersion,
+      ip_address: ipAddress,
+      status,
+    }),
+  );

@@ -68,7 +68,8 @@ LEGACY_AI_CONSOLE_PAGE = ROOT / "dashboard_frontend/src/pages/AIConsole.jsx"
 def test_dashboard_agent_management_page_states_the_governed_integration_boundary():
     source = AGENTS_PAGE.read_text(encoding="utf-8")
 
-    assert "Legacy agent enrollment and lifecycle controls are retired" in source
+    assert "fetchEnterpriseAgents" in source
+    assert "Endpoint Agent Fleet Inventory" in source
     assert "ADD NEW AGENT" not in source
     assert "PlusCircle" not in source
 
