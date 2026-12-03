@@ -34,6 +34,7 @@ from backend_api.siem_ingest_service.rule_engine import (
     normalize_log_record,
 )
 from backend_api.threat_intelligence_service.ioc_analyzer import assess_ioc
+from backend_api.vulnerability_scanner_service.package_auditor import PackageDependency, audit_dependencies
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise-soc"])
 _enterprise_read_auth = require_capability("alerts:read")
@@ -314,6 +315,16 @@ class IssueIngestionKeyRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
 
 
+class DependencyInput(BaseModel):
+    ecosystem: str = "npm"
+    name: str
+    version: str = ""
+
+
+class DependencyAuditRequest(BaseModel):
+    dependencies: list[DependencyInput] = Field(default_factory=list)
+
+
 @router.post("/network/analyze")
 async def analyze_network_telemetry(
     payload: NetworkAnalyzeRequest,
@@ -429,6 +440,26 @@ async def evaluate_siem_logs(
             }
             for d in detections
         ],
+    }
+
+
+@router.post("/appsec/dependencies")
+async def audit_enterprise_dependencies(
+    payload: DependencyAuditRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    findings = audit_dependencies(
+        [
+            PackageDependency(ecosystem=d.ecosystem, name=d.name, version=d.version)
+            for d in payload.dependencies
+        ]
+    )
+    return {
+        "tenant_id": tenant_id,
+        "total_checked": len(payload.dependencies),
+        "finding_count": len(findings),
+        "findings": [asdict(f) for f in findings],
     }
 
 
@@ -775,6 +806,26 @@ async def ship_siem_logs_with_ingest_key(
     }
 
 
+@router.post("/appsec/dependencies")
+async def audit_enterprise_dependencies(
+    payload: DependencyAuditRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    findings = audit_dependencies(
+        [
+            PackageDependency(ecosystem=d.ecosystem, name=d.name, version=d.version)
+            for d in payload.dependencies
+        ]
+    )
+    return {
+        "tenant_id": tenant_id,
+        "total_checked": len(payload.dependencies),
+        "finding_count": len(findings),
+        "findings": [asdict(f) for f in findings],
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -992,4 +1043,24 @@ async def ship_siem_logs_with_ingest_key(
             }
             for d in detections
         ],
+    }
+
+
+@router.post("/appsec/dependencies")
+async def audit_enterprise_dependencies(
+    payload: DependencyAuditRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    findings = audit_dependencies(
+        [
+            PackageDependency(ecosystem=d.ecosystem, name=d.name, version=d.version)
+            for d in payload.dependencies
+        ]
+    )
+    return {
+        "tenant_id": tenant_id,
+        "total_checked": len(payload.dependencies),
+        "finding_count": len(findings),
+        "findings": [asdict(f) for f in findings],
     }

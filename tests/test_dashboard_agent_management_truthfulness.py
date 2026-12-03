@@ -182,8 +182,8 @@ def test_vulnerability_scanner_page_does_not_retain_retired_target_or_finding_co
     ):
         assert unsafe_component not in source
 
-    assert "Governed Vulnerability Assessment Integration Pending" in source
-    assert "target authorization, tenant-scoped evidence handling" in source
+    assert "auditPackageDependencies" in source
+    assert "Dependency &amp; SBOM Risk Auditor" in source
 
 
 def test_vulnerability_management_page_does_not_retain_fixture_findings_or_remote_patch_controls():

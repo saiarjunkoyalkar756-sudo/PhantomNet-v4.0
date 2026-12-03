@@ -743,6 +743,45 @@
         }
       }
     },
+    "/api/enterprise/appsec/dependencies": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Audit Enterprise Dependencies",
+        "operationId": "audit_enterprise_dependencies_api_enterprise_appsec_dependencies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DependencyAuditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/siem/logs": {
       "get": {
         "tags": [
@@ -1262,6 +1301,66 @@
         }
       }
     },
+    "/api/enterprise/siem/ship": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Ship Siem Logs With Ingest Key",
+        "description": "External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key.",
+        "operationId": "ship_siem_logs_with_ingest_key_api_enterprise_siem_ship_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-PhantomNet-Ingest-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Phantomnet-Ingest-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiemEvaluateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/agents/heartbeat": {
       "post": {
         "tags": [
@@ -1683,6 +1782,42 @@
           "title"
         ],
         "title": "CreateSiemRuleRequest"
+      },
+      "DependencyAuditRequest": {
+        "properties": {
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/DependencyInput"
+            },
+            "type": "array",
+            "title": "Dependencies"
+          }
+        },
+        "type": "object",
+        "title": "DependencyAuditRequest"
+      },
+      "DependencyInput": {
+        "properties": {
+          "ecosystem": {
+            "type": "string",
+            "title": "Ecosystem",
+            "default": "npm"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DependencyInput"
       },
       "DnsInput": {
         "properties": {

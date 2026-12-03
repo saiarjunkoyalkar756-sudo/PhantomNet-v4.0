@@ -144,3 +144,6 @@ export const revokeIngestionKey = async ({ keyId }) =>
   unwrap(await api.delete(`/enterprise/metering/keys/${encodeURIComponent(keyId)}`));
 
 export const fetchTenantUsage = async () => unwrap(await api.get('/enterprise/metering/usage'));
+
+export const auditPackageDependencies = async ({ dependencies = [] }) =>
+  unwrap(await api.post('/enterprise/appsec/dependencies', { dependencies }));
