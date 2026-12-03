@@ -147,3 +147,6 @@ export const fetchTenantUsage = async () => unwrap(await api.get('/enterprise/me
 
 export const auditPackageDependencies = async ({ dependencies = [] }) =>
   unwrap(await api.post('/enterprise/appsec/dependencies', { dependencies }));
+
+export const fetchEnterprisePostureSummary = async () =>
+  unwrap(await api.get('/enterprise/posture/summary'));

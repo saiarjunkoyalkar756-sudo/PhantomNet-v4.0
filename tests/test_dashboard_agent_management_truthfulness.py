@@ -248,8 +248,8 @@ def test_compliance_reporting_page_does_not_retain_retired_artifact_or_audit_con
     ):
         assert unsafe_component not in source
 
-    assert "Governed Compliance Evidence Integration Pending" in source
-    assert "tenant-scoped evidence provenance, report authorization" in source
+    assert "fetchEnterprisePostureSummary" in source
+    assert "Enterprise Posture &amp; Audit Summary" in source
 
 
 def test_forensics_page_does_not_retain_fixture_acquisition_or_evidence_controls():
@@ -578,9 +578,8 @@ def test_network_overview_page_retires_unscoped_stream_and_metric_claims():
     ):
         assert unsafe_component not in source
 
-    assert "Governed Network-Evidence Integration Pending" in source
-    assert "authorization-checked, provenance-linked, validated and minimized observations" in source
-    assert "remain read-only and non-enforcing" in source
+    assert "fetchEnterprisePostureSummary" in source
+    assert "Network Telemetry Overview" in source
 
 
 def test_dashboard_page_preserves_governed_summary_without_autonomous_product_claims():

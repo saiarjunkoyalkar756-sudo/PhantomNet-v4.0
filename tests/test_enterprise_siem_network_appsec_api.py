@@ -192,5 +192,9 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
                 json={"records": ["test"]},
             )
             assert bad_ship.status_code == 401
+
+            summary_resp = client.get("/api/enterprise/posture/summary")
+            assert summary_resp.status_code == 200
+            assert summary_resp.json()["data"]["siem"]["active_rule_count"] >= 3
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

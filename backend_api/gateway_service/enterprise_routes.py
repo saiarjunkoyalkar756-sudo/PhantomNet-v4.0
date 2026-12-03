@@ -463,6 +463,30 @@ async def audit_enterprise_dependencies(
     }
 
 
+@router.get("/posture/summary")
+async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    with _SIEM_LOG_LOCK:
+        agent_count = len(_AGENT_INVENTORY.get(tenant_id, {}))
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+    return {
+        "tenant_id": tenant_id,
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "agents": {"registered_count": agent_count},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+
+
 @router.get("/siem/logs")
 async def query_siem_logs(
     q: str = Query(default="", max_length=200),
@@ -826,6 +850,30 @@ async def audit_enterprise_dependencies(
     }
 
 
+@router.get("/posture/summary")
+async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    with _SIEM_LOG_LOCK:
+        agent_count = len(_AGENT_INVENTORY.get(tenant_id, {}))
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+    return {
+        "tenant_id": tenant_id,
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "agents": {"registered_count": agent_count},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -1063,4 +1111,28 @@ async def audit_enterprise_dependencies(
         "total_checked": len(payload.dependencies),
         "finding_count": len(findings),
         "findings": [asdict(f) for f in findings],
+    }
+
+
+@router.get("/posture/summary")
+async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    with _SIEM_LOG_LOCK:
+        agent_count = len(_AGENT_INVENTORY.get(tenant_id, {}))
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+    return {
+        "tenant_id": tenant_id,
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "agents": {"registered_count": agent_count},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
     }

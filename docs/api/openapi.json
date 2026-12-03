@@ -782,6 +782,25 @@
         }
       }
     },
+    "/api/enterprise/posture/summary": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Get Enterprise Posture Summary",
+        "operationId": "get_enterprise_posture_summary_api_enterprise_posture_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/siem/logs": {
       "get": {
         "tags": [
