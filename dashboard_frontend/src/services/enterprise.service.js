@@ -65,3 +65,22 @@ export const requestTriageRecommendation = async ({
 
 export const evaluateCloudPosture = async ({ resources = [] }) =>
   unwrap(await api.post('/enterprise/cloud/posture', { resources }));
+
+export const evaluateCompliancePosture = async ({
+  framework = 'soc2',
+  mfaEnforced = true,
+  hmacAuditEnabled = true,
+  siemRetentionDays = 90,
+  encryptionAtRest = true,
+  tenantIsolationVerified = true,
+}) =>
+  unwrap(
+    await api.post('/enterprise/compliance/evaluate', {
+      framework,
+      mfa_enforced: mfaEnforced,
+      hmac_audit_enabled: hmacAuditEnabled,
+      siem_retention_days: siemRetentionDays,
+      encryption_at_rest: encryptionAtRest,
+      tenant_isolation_verified: tenantIsolationVerified,
+    }),
+  );

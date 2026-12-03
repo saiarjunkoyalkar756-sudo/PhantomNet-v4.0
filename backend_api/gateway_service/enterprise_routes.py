@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
+from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
 from backend_api.networking.telemetry_analyzer import (
     DnsQueryRecord,
     FlowRecord,
@@ -254,6 +255,15 @@ class CloudResourceInput(BaseModel):
 
 class CloudPostureRequest(BaseModel):
     resources: list[CloudResourceInput] = Field(default_factory=list)
+
+
+class ComplianceEvaluateRequest(BaseModel):
+    framework: str = "soc2"
+    mfa_enforced: bool = True
+    hmac_audit_enabled: bool = True
+    siem_retention_days: int = 90
+    encryption_at_rest: bool = True
+    tenant_isolation_verified: bool = True
 
 
 @router.post("/network/analyze")
@@ -551,4 +561,28 @@ async def evaluate_cloud_posture(
         "grade": report.grade,
         "total_resources": report.total_resources,
         "findings": [asdict(f) for f in report.findings],
+    }
+
+
+@router.post("/compliance/evaluate")
+async def evaluate_compliance(
+    payload: ComplianceEvaluateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    report = evaluate_compliance_framework(
+        framework=payload.framework,
+        mfa_enforced=payload.mfa_enforced,
+        hmac_audit_enabled=payload.hmac_audit_enabled,
+        siem_retention_days=payload.siem_retention_days,
+        encryption_at_rest=payload.encryption_at_rest,
+        tenant_isolation_verified=payload.tenant_isolation_verified,
+    )
+    return {
+        "tenant_id": tenant_id,
+        "framework": report.framework,
+        "score": report.score,
+        "passed_count": report.passed_count,
+        "total_controls": report.total_controls,
+        "controls": [asdict(c) for c in report.controls],
     }

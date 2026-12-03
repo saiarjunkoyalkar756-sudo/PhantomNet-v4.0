@@ -706,9 +706,8 @@ def test_compliance_page_retires_fixture_assessment_and_audit_claims():
     ):
         assert unsafe_component not in source
 
-    assert "Governed Compliance-Evidence Integration Pending" in source
-    assert "authorized tenant-scoped evidence" in source
-    assert "human approval, verification, and rollback" in source
+    assert "evaluateCompliancePosture" in source
+    assert "Compliance Posture Score" in source
 
 
 def test_red_team_playbook_page_retires_simulated_validation_controls():
