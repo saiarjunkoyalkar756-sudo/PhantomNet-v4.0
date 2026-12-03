@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
+from backend_api.forensics_engine.custody_verifier import verify_forensic_artifact
 from backend_api.networking.telemetry_analyzer import (
     DnsQueryRecord,
     FlowRecord,
@@ -269,6 +270,12 @@ class ComplianceEvaluateRequest(BaseModel):
 
 class ThreatIocLookupRequest(BaseModel):
     indicator: str = Field(min_length=1, max_length=256)
+
+
+class ForensicsVerifyRequest(BaseModel):
+    artifact_name: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=50000)
+    expected_sha256: str | None = None
 
 
 @router.post("/network/analyze")
@@ -603,4 +610,21 @@ async def lookup_enterprise_ioc(
     return {
         "tenant_id": tenant_id,
         **asdict(assessment),
+    }
+
+
+@router.post("/forensics/verify")
+async def verify_forensics(
+    payload: ForensicsVerifyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    res = verify_forensic_artifact(
+        artifact_name=payload.artifact_name.strip(),
+        content=payload.content,
+        expected_sha256=payload.expected_sha256,
+    )
+    return {
+        "tenant_id": tenant_id,
+        **asdict(res),
     }

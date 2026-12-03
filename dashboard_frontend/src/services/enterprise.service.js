@@ -87,3 +87,12 @@ export const evaluateCompliancePosture = async ({
 
 export const lookupThreatIoc = async ({ indicator }) =>
   unwrap(await api.post('/enterprise/threat-intel/lookup', { indicator }));
+
+export const verifyForensicCustody = async ({ artifactName, content, expectedSha256 = null }) =>
+  unwrap(
+    await api.post('/enterprise/forensics/verify', {
+      artifact_name: artifactName,
+      content,
+      expected_sha256: expectedSha256 || null,
+    }),
+  );

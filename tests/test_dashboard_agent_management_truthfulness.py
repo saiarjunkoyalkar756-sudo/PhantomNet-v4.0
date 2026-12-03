@@ -267,8 +267,8 @@ def test_forensics_page_does_not_retain_fixture_acquisition_or_evidence_controls
     ):
         assert unsafe_component not in source
 
-    assert "Governed Forensics Integration Pending" in source
-    assert "authorized collection targets, tenant-scoped evidence" in source
+    assert "verifyForensicCustody" in source
+    assert "Forensic Evidence Verifier" in source
 
 
 def test_cloud_security_page_does_not_retain_caller_credentials_or_retired_cloud_checks():

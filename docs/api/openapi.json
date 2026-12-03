@@ -990,6 +990,123 @@
           }
         }
       }
+    },
+    "/api/enterprise/compliance/evaluate": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Evaluate Compliance",
+        "operationId": "evaluate_compliance_api_enterprise_compliance_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/threat-intel/lookup": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Lookup Enterprise Ioc",
+        "operationId": "lookup_enterprise_ioc_api_enterprise_threat_intel_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreatIocLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/forensics/verify": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Verify Forensics",
+        "operationId": "verify_forensics_api_enterprise_forensics_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForensicsVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1163,6 +1280,42 @@
         ],
         "title": "CloudResourceInput"
       },
+      "ComplianceEvaluateRequest": {
+        "properties": {
+          "framework": {
+            "type": "string",
+            "title": "Framework",
+            "default": "soc2"
+          },
+          "mfa_enforced": {
+            "type": "boolean",
+            "title": "Mfa Enforced",
+            "default": true
+          },
+          "hmac_audit_enabled": {
+            "type": "boolean",
+            "title": "Hmac Audit Enabled",
+            "default": true
+          },
+          "siem_retention_days": {
+            "type": "integer",
+            "title": "Siem Retention Days",
+            "default": 90
+          },
+          "encryption_at_rest": {
+            "type": "boolean",
+            "title": "Encryption At Rest",
+            "default": true
+          },
+          "tenant_isolation_verified": {
+            "type": "boolean",
+            "title": "Tenant Isolation Verified",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ComplianceEvaluateRequest"
+      },
       "CreateSiemRuleRequest": {
         "properties": {
           "rule_id": {
@@ -1318,6 +1471,39 @@
         ],
         "title": "FlowInput"
       },
+      "ForensicsVerifyRequest": {
+        "properties": {
+          "artifact_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Artifact Name"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 50000,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artifact_name",
+          "content"
+        ],
+        "title": "ForensicsVerifyRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1426,6 +1612,21 @@
           "threat_string"
         ],
         "title": "ThreatData"
+      },
+      "ThreatIocLookupRequest": {
+        "properties": {
+          "indicator": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Indicator"
+          }
+        },
+        "type": "object",
+        "required": [
+          "indicator"
+        ],
+        "title": "ThreatIocLookupRequest"
       },
       "TriageRequest": {
         "properties": {
