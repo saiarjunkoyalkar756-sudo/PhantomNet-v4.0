@@ -1,7 +1,7 @@
 """Tests for lateral-movement attack graph path analyzer."""
 from __future__ import annotations
 
-from backend_api.attack_graph_engine.path_analyzer import GraphEdge, analyze_attack_graph
+from backend_api.attack_graph_engine.enterprise_path_analyzer import GraphEdge, analyze_attack_graph
 
 
 def test_computes_shortest_path_and_blast_radius():

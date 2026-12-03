@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
-from backend_api.attack_graph_engine.path_analyzer import GraphEdge, analyze_attack_graph
+from backend_api.attack_graph_engine.enterprise_path_analyzer import GraphEdge, analyze_attack_graph
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
 from backend_api.forensics_engine.custody_verifier import verify_forensic_artifact
