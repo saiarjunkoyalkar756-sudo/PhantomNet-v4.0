@@ -413,9 +413,8 @@ def test_threat_intel_osint_page_retires_randomized_fixture_enrichment_views():
 
     assert not SIMULATED_OSINT_SEARCH.exists()
     assert not SIMULATED_OSINT_CARDS.exists()
-    assert "Governed Advisory-Enrichment Integration Pending" in source
-    assert "analyst authorization" in source
-    assert "remain advisory-only with no response authority" in source
+    assert "lookupThreatIoc" in source
+    assert "Threat Intelligence IOC Lookup" in source
 
 
 def test_network_threats_page_retires_unsupported_raw_threat_feed():

@@ -84,3 +84,6 @@ export const evaluateCompliancePosture = async ({
       tenant_isolation_verified: tenantIsolationVerified,
     }),
   );
+
+export const lookupThreatIoc = async ({ indicator }) =>
+  unwrap(await api.post('/enterprise/threat-intel/lookup', { indicator }));

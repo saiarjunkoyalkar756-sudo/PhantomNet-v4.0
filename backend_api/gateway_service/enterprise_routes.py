@@ -29,6 +29,7 @@ from backend_api.siem_ingest_service.rule_engine import (
     SiemRuleEngine,
     normalize_log_record,
 )
+from backend_api.threat_intelligence_service.ioc_analyzer import assess_ioc
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise-soc"])
 _enterprise_read_auth = require_capability("alerts:read")
@@ -264,6 +265,10 @@ class ComplianceEvaluateRequest(BaseModel):
     siem_retention_days: int = 90
     encryption_at_rest: bool = True
     tenant_isolation_verified: bool = True
+
+
+class ThreatIocLookupRequest(BaseModel):
+    indicator: str = Field(min_length=1, max_length=256)
 
 
 @router.post("/network/analyze")
@@ -585,4 +590,17 @@ async def evaluate_compliance(
         "passed_count": report.passed_count,
         "total_controls": report.total_controls,
         "controls": [asdict(c) for c in report.controls],
+    }
+
+
+@router.post("/threat-intel/lookup")
+async def lookup_enterprise_ioc(
+    payload: ThreatIocLookupRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    assessment = assess_ioc(payload.indicator)
+    return {
+        "tenant_id": tenant_id,
+        **asdict(assessment),
     }
