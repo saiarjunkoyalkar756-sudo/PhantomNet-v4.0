@@ -542,9 +542,8 @@ def test_log_viewer_page_retires_fixture_stream_and_local_disclosure_controls():
     assert not LEGACY_LOG_FORMAT_SWITCH.exists()
     assert not LEGACY_LOG_ACTION_BAR.exists()
     assert not LEGACY_LOG_STREAM_VIEWER.exists()
-    assert "Governed Log-Evidence Integration Pending" in source
-    assert "authorization-checked, provenance-linked, minimized results" in source
-    assert "must not imply live ingestion" in source
+    assert "querySiemLogs" in source
+    assert "Normalized Log Viewer" in source
 
 
 def test_alerts_page_retires_unsupported_raw_alert_polling_and_disclosure():

@@ -134,3 +134,13 @@ export const analyzeSandboxArtifact = async ({ artifactName, content }) =>
       content,
     }),
   );
+
+export const issueIngestionKey = async ({ name }) =>
+  unwrap(await api.post('/enterprise/metering/keys', { name }));
+
+export const listIngestionKeys = async () => unwrap(await api.get('/enterprise/metering/keys'));
+
+export const revokeIngestionKey = async ({ keyId }) =>
+  unwrap(await api.delete(`/enterprise/metering/keys/${encodeURIComponent(keyId)}`));
+
+export const fetchTenantUsage = async () => unwrap(await api.get('/enterprise/metering/usage'));
