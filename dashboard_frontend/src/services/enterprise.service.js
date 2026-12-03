@@ -126,3 +126,11 @@ export const analyzeAttackPaths = async ({ sourceNode, targetNode, edges = [] })
       edges,
     }),
   );
+
+export const analyzeSandboxArtifact = async ({ artifactName, content }) =>
+  unwrap(
+    await api.post('/enterprise/sandbox/analyze', {
+      artifact_name: artifactName,
+      content,
+    }),
+  );

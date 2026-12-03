@@ -140,8 +140,8 @@ def test_sandbox_page_does_not_retain_retired_upload_or_analysis_result_controls
     ):
         assert unsafe_component not in source
 
-    assert "Governed Malware Analysis Integration Pending" in source
-    assert "isolated execution, authorization, evidence, retention" in source
+    assert "analyzeSandboxArtifact" in source
+    assert "Sandbox Behavioral Inspector" in source
 
 
 def test_siem_integration_page_does_not_retain_retired_connection_or_event_controls():

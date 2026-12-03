@@ -21,6 +21,7 @@ from backend_api.networking.telemetry_analyzer import (
     NetworkTelemetryAnalyzer,
     SegmentationRule,
 )
+from backend_api.sandbox_service.static_analyzer import inspect_artifact_statically
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
 from backend_api.shared.database import SessionLocal, SiemLogRow, SiemRuleRow, engine
@@ -299,6 +300,11 @@ class AttackGraphPathsRequest(BaseModel):
     source_node: str = Field(min_length=1, max_length=120)
     target_node: str = Field(min_length=1, max_length=120)
     edges: list[GraphEdgeInput] = Field(default_factory=list)
+
+
+class SandboxAnalyzeRequest(BaseModel):
+    artifact_name: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=50000)
 
 
 @router.post("/network/analyze")
@@ -653,6 +659,19 @@ async def verify_forensics(
     }
 
 
+@router.post("/sandbox/analyze")
+async def analyze_enterprise_sandbox(
+    payload: SandboxAnalyzeRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rep = inspect_artifact_statically(artifact_name=payload.artifact_name.strip(), content=payload.content)
+    return {
+        "tenant_id": tenant_id,
+        **asdict(rep),
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -700,4 +719,17 @@ async def analyze_enterprise_attack_paths(
     return {
         "tenant_id": tenant_id,
         **asdict(res),
+    }
+
+
+@router.post("/sandbox/analyze")
+async def analyze_enterprise_sandbox(
+    payload: SandboxAnalyzeRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rep = inspect_artifact_statically(artifact_name=payload.artifact_name.strip(), content=payload.content)
+    return {
+        "tenant_id": tenant_id,
+        **asdict(rep),
     }

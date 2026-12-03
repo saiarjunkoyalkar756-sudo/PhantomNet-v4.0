@@ -1107,10 +1107,188 @@
           }
         }
       }
+    },
+    "/api/enterprise/sandbox/analyze": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Analyze Enterprise Sandbox",
+        "operationId": "analyze_enterprise_sandbox_api_enterprise_sandbox_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/agents/heartbeat": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Record Enterprise Agent Heartbeat",
+        "operationId": "record_enterprise_agent_heartbeat_api_enterprise_agents_heartbeat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentHeartbeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/agents/inventory": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "List Enterprise Agents",
+        "operationId": "list_enterprise_agents_api_enterprise_agents_inventory_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/attack-graph/paths": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Analyze Enterprise Attack Paths",
+        "operationId": "analyze_enterprise_attack_paths_api_enterprise_attack_graph_paths_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttackGraphPathsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AgentHeartbeatRequest": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Agent Id"
+          },
+          "hostname": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Hostname"
+          },
+          "os_family": {
+            "type": "string",
+            "title": "Os Family",
+            "default": "linux"
+          },
+          "agent_version": {
+            "type": "string",
+            "title": "Agent Version",
+            "default": "4.0.0"
+          },
+          "ip_address": {
+            "type": "string",
+            "title": "Ip Address",
+            "default": "127.0.0.1"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "online"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "hostname"
+        ],
+        "title": "AgentHeartbeatRequest"
+      },
       "AppSecAuditRequest": {
         "properties": {
           "endpoints": {
@@ -1159,6 +1337,35 @@
         },
         "type": "object",
         "title": "AppSecAuditRequest"
+      },
+      "AttackGraphPathsRequest": {
+        "properties": {
+          "source_node": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Source Node"
+          },
+          "target_node": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Target Node"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdgeInput"
+            },
+            "type": "array",
+            "title": "Edges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_node",
+          "target_node"
+        ],
+        "title": "AttackGraphPathsRequest"
       },
       "Body_login_for_access_token_api_auth_token_post": {
         "properties": {
@@ -1504,6 +1711,33 @@
         ],
         "title": "ForensicsVerifyRequest"
       },
+      "GraphEdgeInput": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Target"
+          },
+          "relation": {
+            "type": "string",
+            "title": "Relation",
+            "default": "reachable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "GraphEdgeInput"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1543,6 +1777,28 @@
         },
         "type": "object",
         "title": "NetworkAnalyzeRequest"
+      },
+      "SandboxAnalyzeRequest": {
+        "properties": {
+          "artifact_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Artifact Name"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 50000,
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artifact_name",
+          "content"
+        ],
+        "title": "SandboxAnalyzeRequest"
       },
       "SegmentationRuleInput": {
         "properties": {
