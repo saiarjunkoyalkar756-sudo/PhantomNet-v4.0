@@ -1,0 +1,106 @@
+"""Integration tests for enterprise SIEM, networking, AppSec, and optional AI triage routes."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from backend_api.gateway_service import main as gateway_main
+from backend_api.gateway_service.enterprise_routes import _enterprise_read_auth
+
+
+def _mock_redis():
+    mock_pipe = MagicMock()
+    mock_pipe.execute.return_value = [1, True]
+    return mock_pipe
+
+
+def _mock_db():
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = None
+    return db
+
+
+def test_enterprise_routes_require_authentication():
+    client = TestClient(gateway_main.app)
+    with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+        gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+    ):
+        response = client.post("/api/enterprise/ai/triage", json={"title": "Test"})
+    assert response.status_code == 401
+
+
+def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
+    fake_user = SimpleNamespace(tenant_id="tenant-ent-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    client = TestClient(gateway_main.app)
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            base = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+            net_resp = client.post(
+                "/api/enterprise/network/analyze",
+                json={
+                    "flows": [
+                        {
+                            "src_ip": "10.0.1.5",
+                            "dst_ip": "198.51.100.42",
+                            "dst_port": 443,
+                            "timestamp": (base + timedelta(seconds=i * 30)).isoformat(),
+                        }
+                        for i in range(6)
+                    ]
+                },
+            )
+            assert net_resp.status_code == 200
+            net_data = net_resp.json()["data"]
+            assert net_data["finding_count"] == 1
+            assert net_data["tenant_id"] == "tenant-ent-1"
+
+            appsec_resp = client.post(
+                "/api/enterprise/appsec/posture",
+                json={
+                    "endpoints": [
+                        {"method": "GET", "path": "/api/public-leak", "requires_auth": False, "tenant_scoped": False}
+                    ],
+                    "sample_target": "POST /api/fetch",
+                    "sample_payload": "http://169.254.169.254/latest/meta-data/",
+                },
+            )
+            assert appsec_resp.status_code == 200
+            appsec_data = appsec_resp.json()["data"]
+            assert appsec_data["score"] < 100
+            assert any(f["category"] == "ssrf_risk" for f in appsec_data["payload_findings"])
+
+            siem_resp = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        {
+                            "eventSource": "iam.amazonaws.com",
+                            "eventName": "AttachRolePolicy",
+                            "sourceIPAddress": "203.0.113.5",
+                            "userIdentity": {"userName": "ci-user"},
+                        }
+                    ]
+                },
+            )
+            assert siem_resp.status_code == 200
+            siem_data = siem_resp.json()["data"]
+            assert siem_data["detection_count"] == 1
+            assert siem_data["detections"][0]["rule_id"] == "sigma-aws-iam-priv-esc"
+
+            triage_resp = client.post(
+                "/api/enterprise/ai/triage",
+                json={"title": "C2 Beacon", "severity": "critical", "mitre_technique": "T1071.001", "ai_enabled": False},
+            )
+            assert triage_resp.status_code == 200
+            triage_data = triage_resp.json()["data"]
+            assert triage_data["priority"] == "P1"
+            assert triage_data["ai_enabled"] is False
+            assert triage_data["recommended_action"] == "block_indicator"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

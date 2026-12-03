@@ -892,3 +892,8 @@ async def block_alert_source_ip(
             "status": stored.status,
         },
     }
+
+
+from backend_api.gateway_service.enterprise_routes import router as enterprise_router
+
+app.include_router(enterprise_router)
