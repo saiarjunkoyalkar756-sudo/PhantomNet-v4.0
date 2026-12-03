@@ -1,22 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Cookies from 'js-cookie';
 import { RefreshCw } from 'lucide-react';
 import { fetchHuntDashboardSummary } from '@/services/threatHunting.service';
 import { fetchContainmentRequests } from '@/services/governedResponse.service';
 import KpiStrip from '@/features/dashboard/KpiStrip';
 import NeedsDecisionPanel from '@/features/dashboard/NeedsDecisionPanel';
+import AlertVolumeTrend from '@/features/dashboard/AlertVolumeTrend';
 import SeverityMixCard from '@/features/dashboard/SeverityMixCard';
 import WeeklyHeatmapCard from '@/features/dashboard/WeeklyHeatmapCard';
 import PlatformHealthCard from '@/features/dashboard/PlatformHealthCard';
 import MitreCoverageCard from '@/features/dashboard/MitreCoverageCard';
 import RecentActivityFeed from '@/features/dashboard/RecentActivityFeed';
-import { WidgetSkeleton } from '@/features/dashboard/DashboardStates';
-
-const AlertVolumeTrend = lazy(() => import('@/features/dashboard/AlertVolumeTrend'));
 
 const Dashboard = () => {
-  const [timeRange, setTimeRange] = useState('24h');
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState(null);
@@ -25,27 +21,30 @@ const Dashboard = () => {
   const [requestsLoading, setRequestsLoading] = useState(true);
   const [requestsError, setRequestsError] = useState(null);
 
-  const [liveStatus, setLiveStatus] = useState('reconnecting');
+  const [liveStatus, setLiveStatus] = useState('polling');
   const [liveEvents, setLiveEvents] = useState([]);
+  const lastSummaryHash = useRef('');
 
   const loadSummary = useCallback(async () => {
-    setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const data = await fetchHuntDashboardSummary({ time_range: timeRange });
-      setSummary(data || {});
-      if (Array.isArray(data?.recent_activity || data?.recent_alerts)) {
-        setLiveEvents(data.recent_activity || data.recent_alerts);
+      const data = await fetchHuntDashboardSummary();
+      const nextHash = JSON.stringify(data || {});
+      if (nextHash !== lastSummaryHash.current) {
+        lastSummaryHash.current = nextHash;
+        setSummary(data || {});
+        if (Array.isArray(data?.recent_activity || data?.recent_alerts)) {
+          setLiveEvents(data.recent_activity || data.recent_alerts);
+        }
       }
     } catch (err) {
       setSummaryError(err?.message || 'Unable to reach threat-hunting summary endpoint');
     } finally {
       setSummaryLoading(false);
     }
-  }, [timeRange]);
+  }, []);
 
   const loadRequests = useCallback(async () => {
-    setRequestsLoading(true);
     setRequestsError(null);
     try {
       const data = await fetchContainmentRequests();
@@ -73,12 +72,11 @@ const Dashboard = () => {
       if (closed) return;
       const token = Cookies.get('accessToken');
       if (!token) {
-        setLiveStatus('reconnecting');
+        setLiveStatus('polling');
         return;
       }
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws/alerts`;
-      ws = new WebSocket(url);
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/alerts`);
 
       ws.onopen = () => {
         ws.send(JSON.stringify({ type: 'auth', token }));
@@ -96,23 +94,23 @@ const Dashboard = () => {
         }
       };
       ws.onclose = () => {
-        setLiveStatus('reconnecting');
-        if (!closed) {
+        setLiveStatus('polling');
+        if (!closed && Cookies.get('accessToken')) {
           const delay = Math.min(30000, 1000 * 2 ** attempt);
           attempt += 1;
           reconnectTimer = window.setTimeout(connectWs, delay);
         }
       };
-      ws.onerror = () => {
-        setLiveStatus('reconnecting');
-      };
+      ws.onerror = () => setLiveStatus('polling');
     };
 
     connectWs();
 
     const pollId = window.setInterval(() => {
-      loadSummary();
-      loadRequests();
+      if (!document.hidden) {
+        loadSummary();
+        loadRequests();
+      }
     }, 30000);
 
     return () => {
@@ -124,22 +122,25 @@ const Dashboard = () => {
   }, [loadSummary, loadRequests]);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22 }}
-      className="soc-page soc-grid space-y-5"
-    >
+    <div className="mx-auto max-w-[1440px] space-y-4 p-4 md:p-6 lg:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="soc-eyebrow">Command center</p>
-          <h1 className="mt-0.5 text-xl font-bold tracking-tight text-[var(--soc-text)]">
+          <h1 className="mt-0.5 text-[20px] font-semibold leading-7 text-[var(--soc-text)]">
             Security operations overview
           </h1>
+          <p className="text-[13px] leading-5 text-[var(--soc-muted)]">
+            Live detections, pending approvals, and platform telemetry.
+          </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-3">
           <span
-            className="inline-flex items-center gap-2 rounded-full border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 py-1.5 text-xs font-medium text-[var(--soc-muted)]"
+            title={
+              liveStatus === 'live'
+                ? 'Connected to /ws/alerts WebSocket'
+                : 'Using 30s HTTP polling fallback'
+            }
+            className="inline-flex items-center gap-1.5 text-xs text-[var(--soc-muted)]"
             aria-live="polite"
           >
             <span
@@ -149,7 +150,7 @@ const Dashboard = () => {
                   liveStatus === 'live' ? 'var(--soc-sev-ok)' : 'var(--soc-sev-medium)',
               }}
             />
-            {liveStatus === 'live' ? 'Live feed' : 'Reconnecting (polling)'}
+            {liveStatus === 'live' ? 'Live' : 'Polling'}
           </span>
           <button
             type="button"
@@ -158,10 +159,11 @@ const Dashboard = () => {
               loadRequests();
             }}
             disabled={summaryLoading}
-            className="soc-focus inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 text-xs font-medium text-[var(--soc-text)] transition hover:bg-[var(--soc-panel-hover)]"
+            title="Sync dashboard data"
+            aria-label="Sync dashboard data"
+            className="soc-focus grid h-9 w-9 place-items-center rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] text-[var(--soc-text)] transition hover:bg-[var(--soc-panel-hover)]"
           >
-            <RefreshCw size={13} className={summaryLoading ? 'animate-spin' : ''} />
-            Sync
+            <RefreshCw size={15} className={summaryLoading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
@@ -169,31 +171,20 @@ const Dashboard = () => {
       {/* 1. KPI strip */}
       <KpiStrip
         summary={summary}
-        awaitingApprovalCount={pendingRequests.length}
+        awaitingApprovalCount={requestsError ? null : pendingRequests.length}
         loading={summaryLoading}
         error={summaryError}
-        onRetry={loadSummary}
       />
 
-      {/* 2. Alert volume trend & 3. Needs a decision */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      {/* 2. Main row: Alert trend (2/3) + Needs a decision (1/3) */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-8">
-          <Suspense
-            fallback={
-              <div className="soc-card p-5">
-                <WidgetSkeleton rows={4} />
-              </div>
-            }
-          >
-            <AlertVolumeTrend
-              data={summary?.volume_trend || summary?.alert_trend || []}
-              timeRange={timeRange}
-              onTimeRangeChange={setTimeRange}
-              loading={summaryLoading}
-              error={summaryError}
-              onRetry={loadSummary}
-            />
-          </Suspense>
+          <AlertVolumeTrend
+            data={summary?.volume_trend || summary?.alert_trend || []}
+            loading={summaryLoading}
+            error={summaryError}
+            onRetry={loadSummary}
+          />
         </div>
         <div className="xl:col-span-4">
           <NeedsDecisionPanel
@@ -205,8 +196,8 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* 4. Severity mix & 5. Weekly activity heatmap */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      {/* 3. Second row: Severity mix, Weekly heatmap, Platform health */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <SeverityMixCard
           severityCounts={summary?.severity_counts}
           loading={summaryLoading}
@@ -219,32 +210,30 @@ const Dashboard = () => {
           error={summaryError}
           onRetry={loadSummary}
         />
-      </div>
-
-      {/* 6. Platform health & Real ATT&CK coverage */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <PlatformHealthCard
           services={summary?.platform_health || summary?.services}
           loading={summaryLoading}
           error={summaryError}
           onRetry={loadSummary}
         />
-        <MitreCoverageCard
-          coverage={summary?.mitre_coverage || summary?.attack_coverage}
-          loading={summaryLoading}
-          error={summaryError}
-          onRetry={loadSummary}
-        />
       </div>
 
-      {/* 7. Recent activity feed */}
+      {/* Slim ATT&CK coverage line */}
+      <MitreCoverageCard
+        coverage={summary?.mitre_coverage || summary?.attack_coverage}
+        loading={summaryLoading}
+        error={summaryError}
+        onRetry={loadSummary}
+      />
+
+      {/* Recent activity feed */}
       <RecentActivityFeed
         events={liveEvents}
         loading={summaryLoading}
         error={summaryError}
         onRetry={loadSummary}
       />
-    </motion.div>
+    </div>
   );
 };
 

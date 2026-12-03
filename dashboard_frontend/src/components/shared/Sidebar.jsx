@@ -10,18 +10,20 @@ const sections = [
     { icon: LayoutDashboard, label: 'Command center', to: '/dashboard' },
     { icon: AlertTriangle, label: 'Alerts', to: '/alerts' },
     { icon: Activity, label: 'Event stream', to: '/events' },
-    { icon: FileSearch, label: 'Case management', to: '/case-management' },
     { icon: RadioTower, label: 'Threat hunting', to: '/threat-hunting' },
   ] },
   { label: 'Response', items: [
     { icon: ShieldCheck, label: 'Governed response', to: '/soar' },
     { icon: UsersRound, label: 'Agents', to: '/agents' },
-    { icon: GitBranch, label: 'Threat graph', to: '/threat-graph' },
   ] },
   { label: 'Platform', items: [
-    { icon: Boxes, label: 'SIEM integration', to: '/siem-integration' },
     { icon: Bot, label: 'AI decision log', to: '/ai-decision-log' },
     { icon: Settings, label: 'Settings', to: '/settings' },
+  ] },
+  { label: 'Unavailable', muted: true, items: [
+    { icon: FileSearch, label: 'Case management', to: '/case-management', unavailable: true },
+    { icon: GitBranch, label: 'Threat graph', to: '/threat-graph', unavailable: true },
+    { icon: Boxes, label: 'SIEM integration', to: '/siem-integration', unavailable: true },
   ] },
 ];
 

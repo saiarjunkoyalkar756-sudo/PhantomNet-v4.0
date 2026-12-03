@@ -10,7 +10,7 @@ const TopBar = ({ onOpenMobileNav, onOpenCommandPalette }) => {
   const tenantLabel = user?.tenant_id || user?.tenant || user?.organization || 'default';
 
   return (
-    <header className="relative z-20 flex min-h-[76px] items-center justify-between gap-4 border-b border-[var(--soc-line)] bg-[#09111c]/92 px-5 backdrop-blur-xl md:px-7">
+    <header className="relative z-20 flex h-14 items-center justify-between gap-4 border-b border-[var(--soc-line)] bg-[#09111c]/92 px-4 backdrop-blur-xl md:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
@@ -20,13 +20,10 @@ const TopBar = ({ onOpenMobileNav, onOpenCommandPalette }) => {
         >
           <Menu size={18} />
         </button>
-        <div className="hidden items-center gap-2 lg:flex">
-          <span className="inline-flex h-6 items-center rounded-md border border-[rgba(72,225,193,0.16)] bg-[rgba(72,225,193,0.07)] px-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--soc-teal)]">
-            <ShieldCheck size={12} className="mr-1.5" />
-            Tenant: <span className="soc-mono ml-1">{tenantLabel}</span>
-          </span>
-          <span className="text-xs text-[var(--soc-faint)]">Tenant-scoped analyst console</span>
-        </div>
+        <span className="hidden h-6 items-center rounded-md border border-[rgba(72,225,193,0.16)] bg-[rgba(72,225,193,0.07)] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--soc-teal)] sm:inline-flex">
+          <ShieldCheck size={12} className="mr-1.5" />
+          <span className="soc-mono">{tenantLabel}</span>
+        </span>
       </div>
       <div className="flex items-center gap-2 sm:gap-3">
         <button

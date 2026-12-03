@@ -1,81 +1,75 @@
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { WidgetEmpty, WidgetError, WidgetSkeleton } from './DashboardStates';
 
-const RANGES = [
-  { id: '24h', label: '24h' },
-  { id: '7d', label: '7d' },
-  { id: '30d', label: '30d' },
-  { id: 'all', label: 'All' },
-];
+const AlertVolumeTrend = ({ data, loading, error, onRetry }) => {
+  const buckets = Array.isArray(data) ? data.slice(-31) : [];
+  const maxVal = Math.max(
+    1,
+    ...buckets.map(
+      (b) => (b.critical ?? 0) + (b.high ?? 0) + (b.medium ?? 0) + (b.low ?? 0)
+    )
+  );
 
-const AlertVolumeTrend = ({ data, timeRange, onTimeRangeChange, loading, error, onRetry }) => {
   return (
-    <section className="soc-card p-5" aria-label="Alert volume trend">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <section className="soc-card p-4" aria-label="Alert volume trend">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="soc-eyebrow">Telemetry</p>
-          <h2 className="mt-1 text-base font-semibold text-[var(--soc-text)]">
+          <h2 className="mt-0.5 text-base font-semibold text-[var(--soc-text)]">
             Alert volume trend
           </h2>
         </div>
-        <div className="flex items-center gap-1 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-1" role="group" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onTimeRangeChange(r.id)}
-              aria-pressed={timeRange === r.id}
-              className={`soc-focus rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                timeRange === r.id
-                  ? 'bg-[rgba(72,225,193,0.16)] text-[var(--soc-teal)]'
-                  : 'text-[var(--soc-muted)] hover:text-[var(--soc-text)]'
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
+        <span className="rounded-md border border-[var(--soc-line)] px-2 py-0.5 text-[11px] font-medium text-[var(--soc-muted)]">
+          Last 7 days
+        </span>
       </div>
 
       {loading ? (
         <WidgetSkeleton rows={4} />
       ) : error ? (
         <WidgetError title="Trend data unavailable" message={error} onRetry={onRetry} />
-      ) : !data || data.length === 0 ? (
-        <WidgetEmpty
-          title="No alert volume data for this range"
-          description="Incoming alerts will appear here stacked by severity."
-        />
+      ) : buckets.length === 0 ? (
+        <WidgetEmpty title="No alerts in this period" />
       ) : (
-        <div className="h-64 w-full min-w-0">
-          <ResponsiveContainer width="100%" height={256} minWidth={0}>
-            <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.12)" strokeDasharray="3 3" />
-              <XAxis dataKey="label" stroke="#64748b" fontSize={11} tickLine={false} />
-              <YAxis stroke="#64748b" fontSize={11} tickLine={false} allowDecimals={false} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#0c1320',
-                  border: '1px solid rgba(148,163,184,0.25)',
-                  borderRadius: '10px',
-                  color: '#e8eff9',
-                  fontSize: '12px',
-                }}
-              />
-              <Area type="monotone" dataKey="critical" stackId="1" stroke="#ff6b6b" fill="rgba(255,107,107,0.35)" />
-              <Area type="monotone" dataKey="high" stackId="1" stroke="#fb923c" fill="rgba(251,146,60,0.3)" />
-              <Area type="monotone" dataKey="medium" stackId="1" stroke="#f6c453" fill="rgba(246,196,83,0.25)" />
-              <Area type="monotone" dataKey="low" stackId="1" stroke="#69a7ff" fill="rgba(105,167,255,0.22)" />
-            </AreaChart>
-          </ResponsiveContainer>
+        <div className="h-[240px] w-full">
+          <svg
+            viewBox={`0 0 ${Math.max(1, buckets.length) * 40} 180`}
+            className="h-full w-full"
+            role="img"
+            aria-label="Alert volume bar chart"
+          >
+            {buckets.map((b, idx) => {
+              const c = b.critical ?? 0;
+              const h = b.high ?? 0;
+              const m = b.medium ?? 0;
+              const l = b.low ?? 0;
+              const total = c + h + m + l;
+              const barH = Math.round((total / maxVal) * 130);
+              const x = idx * 40 + 8;
+              const y = 148 - barH;
+              return (
+                <g key={b.label || idx}>
+                  <title>{`${b.label}: ${total} alerts (C:${c} H:${h} M:${m} L:${l})`}</title>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={24}
+                    height={Math.max(2, barH)}
+                    rx={4}
+                    fill={total > 0 ? '#48e1c1' : 'rgba(148,163,184,0.18)'}
+                  />
+                  <text
+                    x={x + 12}
+                    y={168}
+                    textAnchor="middle"
+                    fill="#94a3b8"
+                    fontSize="10"
+                  >
+                    {b.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
         </div>
       )}
     </section>
