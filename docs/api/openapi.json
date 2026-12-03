@@ -1147,6 +1147,121 @@
         }
       }
     },
+    "/api/enterprise/metering/keys": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "List Ingestion Keys",
+        "operationId": "list_ingestion_keys_api_enterprise_metering_keys_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Issue Ingestion Key",
+        "operationId": "issue_ingestion_key_api_enterprise_metering_keys_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueIngestionKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/metering/keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Revoke Ingestion Key",
+        "operationId": "revoke_ingestion_key_api_enterprise_metering_keys__key_id__delete",
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/metering/usage": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Get Tenant Metering Usage",
+        "operationId": "get_tenant_metering_usage_api_enterprise_metering_usage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/agents/heartbeat": {
       "post": {
         "tags": [
@@ -1750,6 +1865,21 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IssueIngestionKeyRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "IssueIngestionKeyRequest"
       },
       "NetworkAnalyzeRequest": {
         "properties": {

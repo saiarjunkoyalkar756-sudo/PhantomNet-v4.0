@@ -164,5 +164,17 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             assert cloud_resp.status_code == 200
             assert cloud_resp.json()["data"]["score"] == 60
             assert cloud_resp.json()["data"]["grade"] == "C"
+
+            key_resp = client.post("/api/enterprise/metering/keys", json={"name": "k8s-fluentbit"})
+            assert key_resp.status_code == 201
+            key_id = key_resp.json()["data"]["key_id"]
+            assert key_resp.json()["data"]["token"].startswith("pn_ing_")
+
+            usage_resp = client.get("/api/enterprise/metering/usage")
+            assert usage_resp.status_code == 200
+            assert usage_resp.json()["data"]["usage"]["siem_events_ingested"] >= 2
+
+            rev_resp = client.delete(f"/api/enterprise/metering/keys/{key_id}")
+            assert rev_resp.status_code == 200
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

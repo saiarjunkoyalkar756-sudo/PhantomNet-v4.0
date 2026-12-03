@@ -25,6 +25,7 @@ from backend_api.sandbox_service.static_analyzer import inspect_artifact_statica
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
 from backend_api.shared.database import AgentInventoryRow, SessionLocal, SiemLogRow, SiemRuleRow, engine
+from backend_api.shared.tenant_metering import TenantMeteringStore
 from backend_api.siem_ingest_service.rule_engine import (
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
@@ -41,6 +42,7 @@ _SIEM_LOG_LOCK = Lock()
 _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
 _CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
 _AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+_TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
 
@@ -308,6 +310,10 @@ class SandboxAnalyzeRequest(BaseModel):
     content: str = Field(min_length=1, max_length=50000)
 
 
+class IssueIngestionKeyRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+
+
 @router.post("/network/analyze")
 async def analyze_network_telemetry(
     payload: NetworkAnalyzeRequest,
@@ -347,6 +353,8 @@ async def analyze_network_telemetry(
         + analyzer.detect_dns_tunneling(dns_queries)
         + analyzer.detect_segmentation_violations(flows)
     )
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="network_flows_analyzed", amount=len(flows))
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="dns_queries_analyzed", amount=len(dns_queries))
     return {
         "tenant_id": tenant_id,
         "finding_count": len(findings),
@@ -403,6 +411,7 @@ async def evaluate_siem_logs(
     ]
     if payload.persist and events:
         _persist_siem_events(events)
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     return {
         "tenant_id": tenant_id,
@@ -673,6 +682,62 @@ async def analyze_enterprise_sandbox(
     }
 
 
+@router.post("/metering/keys", status_code=201)
+async def issue_ingestion_key(
+    payload: IssueIngestionKeyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=payload.name)
+    return {
+        "tenant_id": tenant_id,
+        "key_id": rec.key_id,
+        "name": rec.name,
+        "key_prefix": rec.key_prefix,
+        "created_at": rec.created_at,
+        "token": raw_token,
+    }
+
+
+@router.get("/metering/keys")
+async def list_ingestion_keys(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    return {
+        "tenant_id": tenant_id,
+        "keys": [
+            {
+                "key_id": k.key_id,
+                "name": k.name,
+                "key_prefix": k.key_prefix,
+                "created_at": k.created_at,
+                "revoked": k.revoked,
+            }
+            for k in keys
+        ],
+    }
+
+
+@router.delete("/metering/keys/{key_id}")
+async def revoke_ingestion_key(
+    key_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    if not _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id):
+        raise HTTPException(status_code=404, detail="Ingestion API key not found")
+    return {"tenant_id": tenant_id, "revoked": key_id}
+
+
+@router.get("/metering/usage")
+async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {
+        "tenant_id": tenant_id,
+        "usage": _TENANT_METERING.get_usage(tenant_id=tenant_id),
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -797,4 +862,60 @@ async def analyze_enterprise_sandbox(
     return {
         "tenant_id": tenant_id,
         **asdict(rep),
+    }
+
+
+@router.post("/metering/keys", status_code=201)
+async def issue_ingestion_key(
+    payload: IssueIngestionKeyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=payload.name)
+    return {
+        "tenant_id": tenant_id,
+        "key_id": rec.key_id,
+        "name": rec.name,
+        "key_prefix": rec.key_prefix,
+        "created_at": rec.created_at,
+        "token": raw_token,
+    }
+
+
+@router.get("/metering/keys")
+async def list_ingestion_keys(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    return {
+        "tenant_id": tenant_id,
+        "keys": [
+            {
+                "key_id": k.key_id,
+                "name": k.name,
+                "key_prefix": k.key_prefix,
+                "created_at": k.created_at,
+                "revoked": k.revoked,
+            }
+            for k in keys
+        ],
+    }
+
+
+@router.delete("/metering/keys/{key_id}")
+async def revoke_ingestion_key(
+    key_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    if not _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id):
+        raise HTTPException(status_code=404, detail="Ingestion API key not found")
+    return {"tenant_id": tenant_id, "revoked": key_id}
+
+
+@router.get("/metering/usage")
+async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {
+        "tenant_id": tenant_id,
+        "usage": _TENANT_METERING.get_usage(tenant_id=tenant_id),
     }
