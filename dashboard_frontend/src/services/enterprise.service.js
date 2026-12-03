@@ -1,0 +1,64 @@
+import api from '@/services/api';
+
+const unwrap = (response) => response?.data ?? response;
+
+export const querySiemLogs = async ({ q = '', sourceFormat = 'all', severity = 'all', limit = 100 } = {}) => {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (sourceFormat && sourceFormat !== 'all') params.set('source_format', sourceFormat);
+  if (severity && severity !== 'all') params.set('severity', severity);
+  params.set('limit', String(limit));
+  return unwrap(await api.get(`/enterprise/siem/logs?${params.toString()}`));
+};
+
+export const fetchSiemRules = async () => unwrap(await api.get('/enterprise/siem/rules'));
+
+export const evaluateSiemLogs = async ({ records, sourceFormat = 'auto', persist = true }) =>
+  unwrap(
+    await api.post('/enterprise/siem/evaluate', {
+      records,
+      source_format: sourceFormat,
+      persist,
+    }),
+  );
+
+export const analyzeNetworkTelemetry = async ({ flows = [], dnsQueries = [], segmentationRules = [] }) =>
+  unwrap(
+    await api.post('/enterprise/network/analyze', {
+      flows,
+      dns_queries: dnsQueries,
+      segmentation_rules: segmentationRules,
+    }),
+  );
+
+export const evaluateAppSecPosture = async ({
+  endpoints = [],
+  sampleTarget = null,
+  samplePayload = null,
+  sampleHeaders = null,
+}) =>
+  unwrap(
+    await api.post('/enterprise/appsec/posture', {
+      endpoints,
+      sample_target: sampleTarget,
+      sample_payload: samplePayload,
+      sample_headers: sampleHeaders,
+    }),
+  );
+
+export const requestTriageRecommendation = async ({
+  title,
+  severity = 'high',
+  mitreTechnique = 'T1071.001',
+  srcIp = null,
+  aiEnabled = null,
+}) =>
+  unwrap(
+    await api.post('/enterprise/ai/triage', {
+      title,
+      severity,
+      mitre_technique: mitreTechnique,
+      src_ip: srcIp,
+      ai_enabled: aiEnabled,
+    }),
+  );

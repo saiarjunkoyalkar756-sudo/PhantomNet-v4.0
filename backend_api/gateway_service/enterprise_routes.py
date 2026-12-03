@@ -1,11 +1,13 @@
 """Enterprise SIEM, Networking, AppSec, and Optional AI Triage routes."""
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from dataclasses import asdict
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
@@ -17,10 +19,18 @@ from backend_api.networking.telemetry_analyzer import (
 )
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
-from backend_api.siem_ingest_service.rule_engine import SiemRuleEngine, normalize_log_record
+from backend_api.siem_ingest_service.rule_engine import (
+    DEFAULT_ENTERPRISE_RULES,
+    NormalizedSiemEvent,
+    SiemRuleEngine,
+    normalize_log_record,
+)
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise-soc"])
 _enterprise_read_auth = require_capability("alerts:read")
+
+_SIEM_LOG_LOCK = Lock()
+_SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
 
 
 class FlowInput(BaseModel):
@@ -71,6 +81,7 @@ class AppSecAuditRequest(BaseModel):
 class SiemEvaluateRequest(BaseModel):
     records: list[str | dict[str, Any]] = Field(default_factory=list)
     source_format: str = "auto"
+    persist: bool = True
 
 
 class TriageRequest(BaseModel):
@@ -174,6 +185,9 @@ async def evaluate_siem_logs(
         normalize_log_record(tenant_id=tenant_id, raw=rec, source_format=payload.source_format)
         for rec in payload.records
     ]
+    if payload.persist and events:
+        with _SIEM_LOG_LOCK:
+            _SIEM_LOG_STORE[tenant_id].extendleft(reversed(events))
     detections = SiemRuleEngine().evaluate(events)
     return {
         "tenant_id": tenant_id,
@@ -190,6 +204,71 @@ async def evaluate_siem_logs(
                 "source_format": d.event.source_format,
             }
             for d in detections
+        ],
+    }
+
+
+@router.get("/siem/logs")
+async def query_siem_logs(
+    q: str = Query(default="", max_length=200),
+    source_format: str = Query(default="all"),
+    severity: str = Query(default="all"),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    needle = q.strip().lower()
+    fmt_filter = source_format.strip().lower()
+    sev_filter = severity.strip().lower()
+
+    with _SIEM_LOG_LOCK:
+        snapshot = list(_SIEM_LOG_STORE.get(tenant_id, ()))
+
+    items = []
+    for ev in snapshot:
+        if fmt_filter != "all" and ev.source_format.lower() != fmt_filter:
+            continue
+        if sev_filter != "all" and ev.severity.lower() != sev_filter:
+            continue
+        if needle:
+            haystack = f"{ev.event_type} {ev.src_ip or ''} {ev.actor or ''} {ev.action or ''} {ev.message}".lower()
+            if needle not in haystack:
+                continue
+        items.append(
+            {
+                "source_format": ev.source_format,
+                "event_type": ev.event_type,
+                "severity": ev.severity,
+                "timestamp": ev.timestamp.isoformat(),
+                "src_ip": ev.src_ip,
+                "actor": ev.actor,
+                "action": ev.action,
+                "message": ev.message,
+            }
+        )
+        if len(items) >= limit:
+            break
+
+    return {
+        "tenant_id": tenant_id,
+        "total_matching": len(items),
+        "items": items,
+    }
+
+
+@router.get("/siem/rules")
+async def list_siem_rules(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {
+        "tenant_id": tenant_id,
+        "rules": [
+            {
+                "rule_id": r.rule_id,
+                "title": r.title,
+                "severity": r.severity,
+                "mitre_technique": r.mitre_technique,
+            }
+            for r in DEFAULT_ENTERPRISE_RULES
         ],
     }
 

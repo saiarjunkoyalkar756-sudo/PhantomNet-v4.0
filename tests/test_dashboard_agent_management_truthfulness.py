@@ -390,9 +390,9 @@ def test_siem_page_retires_direct_legacy_phantomql_search_client():
 
     assert not LEGACY_LOG_SEARCH.exists()
     assert not LEGACY_SIEM_SERVICE.exists()
-    assert "Governed Log-Search Integration Pending" in source
-    assert "tenant scope and analyst authorization" in source
-    assert "deterministic auditability" in source
+    assert "querySiemLogs" in source
+    assert "fetchSiemRules" in source
+    assert "evaluateSiemLogs" in source
 
 
 def test_threat_intel_osint_page_retires_randomized_fixture_enrichment_views():

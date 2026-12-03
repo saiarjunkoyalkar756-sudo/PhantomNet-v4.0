@@ -3,12 +3,22 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 from backend_api.gateway_service import main as gateway_main
 from backend_api.gateway_service.enterprise_routes import _enterprise_read_auth
+from backend_api.shared.database import get_db
+
+
+async def _mock_get_db():
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    session.close = AsyncMock()
+    yield session
 
 
 def _mock_redis():
@@ -24,12 +34,16 @@ def _mock_db():
 
 
 def test_enterprise_routes_require_authentication():
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
     client = TestClient(gateway_main.app)
-    with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
-        gateway_main.redis_client, "pipeline", return_value=_mock_redis()
-    ):
-        response = client.post("/api/enterprise/ai/triage", json={"title": "Test"})
-    assert response.status_code == 401
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            response = client.post("/api/enterprise/ai/triage", json={"title": "Test"})
+        assert response.status_code == 401
+    finally:
+        gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
 def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
@@ -92,6 +106,14 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             siem_data = siem_resp.json()["data"]
             assert siem_data["detection_count"] == 1
             assert siem_data["detections"][0]["rule_id"] == "sigma-aws-iam-priv-esc"
+
+            logs_resp = client.get("/api/enterprise/siem/logs?q=AttachRolePolicy")
+            assert logs_resp.status_code == 200
+            assert logs_resp.json()["data"]["total_matching"] >= 1
+
+            rules_resp = client.get("/api/enterprise/siem/rules")
+            assert rules_resp.status_code == 200
+            assert len(rules_resp.json()["data"]["rules"]) >= 3
 
             triage_resp = client.post(
                 "/api/enterprise/ai/triage",
