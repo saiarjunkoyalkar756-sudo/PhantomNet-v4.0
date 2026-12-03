@@ -168,13 +168,29 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             key_resp = client.post("/api/enterprise/metering/keys", json={"name": "k8s-fluentbit"})
             assert key_resp.status_code == 201
             key_id = key_resp.json()["data"]["key_id"]
-            assert key_resp.json()["data"]["token"].startswith("pn_ing_")
+            raw_token = key_resp.json()["data"]["token"]
+            assert raw_token.startswith("pn_ing_")
+
+            ship_resp = client.post(
+                "/api/enterprise/siem/ship",
+                headers={"X-Tenant-ID": "tenant-ent-1", "X-PhantomNet-Ingest-Key": raw_token},
+                json={"records": ["web-02 sshd[99]: Failed password for root from 198.51.100.88"]},
+            )
+            assert ship_resp.status_code == 200
+            assert ship_resp.json()["data"]["detection_count"] == 1
 
             usage_resp = client.get("/api/enterprise/metering/usage")
             assert usage_resp.status_code == 200
-            assert usage_resp.json()["data"]["usage"]["siem_events_ingested"] >= 2
+            assert usage_resp.json()["data"]["usage"]["siem_events_ingested"] >= 3
 
             rev_resp = client.delete(f"/api/enterprise/metering/keys/{key_id}")
             assert rev_resp.status_code == 200
+
+            bad_ship = client.post(
+                "/api/enterprise/siem/ship",
+                headers={"X-Tenant-ID": "tenant-ent-1", "X-PhantomNet-Ingest-Key": raw_token},
+                json={"records": ["test"]},
+            )
+            assert bad_ship.status_code == 401
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

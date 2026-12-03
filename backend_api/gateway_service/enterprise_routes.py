@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
@@ -738,6 +738,43 @@ async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth))
     }
 
 
+@router.post("/siem/ship")
+async def ship_siem_logs_with_ingest_key(
+    payload: SiemEvaluateRequest,
+    x_tenant_id: str = Header(..., alias="X-Tenant-ID"),
+    x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
+):
+    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
+    verified = _TENANT_METERING.verify_key(tenant_id=x_tenant_id.strip(), raw_token=x_ingest_key.strip())
+    if not verified:
+        raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
+
+    tenant_id = verified.tenant_id
+    events = [
+        normalize_log_record(tenant_id=tenant_id, raw=rec, source_format=payload.source_format)
+        for rec in payload.records
+    ]
+    if payload.persist and events:
+        _persist_siem_events(events)
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    return {
+        "tenant_id": tenant_id,
+        "shipper_key_id": verified.key_id,
+        "ingested_count": len(events),
+        "detection_count": len(detections),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in detections
+        ],
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -918,4 +955,41 @@ async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth))
     return {
         "tenant_id": tenant_id,
         "usage": _TENANT_METERING.get_usage(tenant_id=tenant_id),
+    }
+
+
+@router.post("/siem/ship")
+async def ship_siem_logs_with_ingest_key(
+    payload: SiemEvaluateRequest,
+    x_tenant_id: str = Header(..., alias="X-Tenant-ID"),
+    x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
+):
+    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
+    verified = _TENANT_METERING.verify_key(tenant_id=x_tenant_id.strip(), raw_token=x_ingest_key.strip())
+    if not verified:
+        raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
+
+    tenant_id = verified.tenant_id
+    events = [
+        normalize_log_record(tenant_id=tenant_id, raw=rec, source_format=payload.source_format)
+        for rec in payload.records
+    ]
+    if payload.persist and events:
+        _persist_siem_events(events)
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    return {
+        "tenant_id": tenant_id,
+        "shipper_key_id": verified.key_id,
+        "ingested_count": len(events),
+        "detection_count": len(detections),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in detections
+        ],
     }
