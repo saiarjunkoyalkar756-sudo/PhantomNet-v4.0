@@ -118,6 +118,15 @@ attack_data.csv
 
 # Environment
 .env
+
+# Coverage & local AI/IDE configs
+.coverage
+.mcp.json
+.cursor/
+.cursorrules
+.windsurfrules
+.opencode.json
+CLAUDE.md
 .env.local
 .env.production
 
