@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
@@ -19,10 +19,11 @@ from backend_api.networking.telemetry_analyzer import (
 )
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
-from backend_api.shared.database import SessionLocal, SiemLogRow, engine
+from backend_api.shared.database import SessionLocal, SiemLogRow, SiemRuleRow, engine
 from backend_api.siem_ingest_service.rule_engine import (
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
+    SiemRule,
     SiemRuleEngine,
     normalize_log_record,
 )
@@ -32,7 +33,48 @@ _enterprise_read_auth = require_capability("alerts:read")
 
 _SIEM_LOG_LOCK = Lock()
 _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
+_CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
 _SIEM_TABLE_READY = False
+
+
+def _ensure_siem_tables() -> None:
+    global _SIEM_TABLE_READY
+    if not _SIEM_TABLE_READY:
+        SiemLogRow.__table__.create(bind=engine, checkfirst=True)
+        SiemRuleRow.__table__.create(bind=engine, checkfirst=True)
+        _SIEM_TABLE_READY = True
+
+
+def _get_tenant_rules(tenant_id: str) -> list[SiemRule]:
+    custom: list[SiemRule] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(SiemRuleRow)
+                .filter(SiemRuleRow.tenant_id == tenant_id, SiemRuleRow.enabled.is_(True))
+                .all()
+            )
+            for r in rows:
+                custom.append(
+                    SiemRule(
+                        rule_id=r.rule_id,
+                        title=r.title,
+                        severity=r.severity,
+                        mitre_technique=r.mitre_technique,
+                        field_equals=dict(r.field_equals or {}),
+                        field_contains=dict(r.field_contains or {}),
+                    )
+                )
+        finally:
+            db.close()
+    except Exception:
+        custom = list(_CUSTOM_SIEM_RULES.get(tenant_id, {}).values())
+
+    if not custom:
+        custom = list(_CUSTOM_SIEM_RULES.get(tenant_id, {}).values())
+    return list(DEFAULT_ENTERPRISE_RULES) + custom
 
 
 def _persist_siem_events(events: list[NormalizedSiemEvent]) -> None:
@@ -293,7 +335,7 @@ async def evaluate_siem_logs(
     ]
     if payload.persist and events:
         _persist_siem_events(events)
-    detections = SiemRuleEngine().evaluate(events)
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     return {
         "tenant_id": tenant_id,
         "ingested_count": len(events),
@@ -336,9 +378,20 @@ async def query_siem_logs(
     }
 
 
+class CreateSiemRuleRequest(BaseModel):
+    rule_id: str = Field(min_length=3, max_length=80)
+    title: str = Field(min_length=3, max_length=200)
+    severity: str = "high"
+    mitre_technique: str = "T1059"
+    field_equals: dict[str, str] = Field(default_factory=dict)
+    field_contains: dict[str, str] = Field(default_factory=dict)
+
+
 @router.get("/siem/rules")
 async def list_siem_rules(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rules = _get_tenant_rules(tenant_id)
+    default_ids = {r.rule_id for r in DEFAULT_ENTERPRISE_RULES}
     return {
         "tenant_id": tenant_id,
         "rules": [
@@ -347,10 +400,96 @@ async def list_siem_rules(current_user=Depends(_enterprise_read_auth)):
                 "title": r.title,
                 "severity": r.severity,
                 "mitre_technique": r.mitre_technique,
+                "custom": r.rule_id not in default_ids,
             }
-            for r in DEFAULT_ENTERPRISE_RULES
+            for r in rules
         ],
     }
+
+
+@router.post("/siem/rules", status_code=201)
+async def create_siem_rule(
+    payload: CreateSiemRuleRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rule = SiemRule(
+        rule_id=payload.rule_id.strip(),
+        title=payload.title.strip(),
+        severity=payload.severity.strip().lower(),
+        mitre_technique=payload.mitre_technique.strip(),
+        field_equals=dict(payload.field_equals),
+        field_contains=dict(payload.field_contains),
+    )
+    with _SIEM_LOG_LOCK:
+        _CUSTOM_SIEM_RULES[tenant_id][rule.rule_id] = rule
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            existing = (
+                db.query(SiemRuleRow)
+                .filter(SiemRuleRow.tenant_id == tenant_id, SiemRuleRow.rule_id == rule.rule_id)
+                .first()
+            )
+            if existing:
+                raise HTTPException(status_code=409, detail="SIEM rule_id already exists for tenant")
+            db.add(
+                SiemRuleRow(
+                    tenant_id=tenant_id,
+                    rule_id=rule.rule_id,
+                    title=rule.title,
+                    severity=rule.severity,
+                    mitre_technique=rule.mitre_technique,
+                    field_equals=rule.field_equals,
+                    field_contains=rule.field_contains,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+    return {
+        "tenant_id": tenant_id,
+        "rule_id": rule.rule_id,
+        "title": rule.title,
+        "severity": rule.severity,
+        "mitre_technique": rule.mitre_technique,
+        "custom": True,
+    }
+
+
+@router.delete("/siem/rules/{rule_id}")
+async def delete_siem_rule(
+    rule_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        removed = _CUSTOM_SIEM_RULES.get(tenant_id, {}).pop(rule_id, None) is not None
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(SiemRuleRow)
+                .filter(SiemRuleRow.tenant_id == tenant_id, SiemRuleRow.rule_id == rule_id)
+                .first()
+            )
+            if row:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
+    if not removed:
+        raise HTTPException(status_code=404, detail="Custom SIEM rule not found")
+    return {"tenant_id": tenant_id, "deleted": rule_id}
 
 
 @router.post("/ai/triage")

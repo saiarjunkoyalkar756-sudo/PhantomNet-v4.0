@@ -115,6 +115,28 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             assert rules_resp.status_code == 200
             assert len(rules_resp.json()["data"]["rules"]) >= 3
 
+            create_rule_resp = client.post(
+                "/api/enterprise/siem/rules",
+                json={
+                    "rule_id": "custom-sudo-abuse",
+                    "title": "Custom Sudoers Modification",
+                    "severity": "critical",
+                    "mitre_technique": "T1548.003",
+                    "field_contains": {"message": "sudoers"},
+                },
+            )
+            assert create_rule_resp.status_code == 201
+
+            custom_eval = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={"records": ["web-01 sudo: user edited /etc/sudoers"]},
+            )
+            assert custom_eval.status_code == 200
+            assert any(d["rule_id"] == "custom-sudo-abuse" for d in custom_eval.json()["data"]["detections"])
+
+            del_rule_resp = client.delete("/api/enterprise/siem/rules/custom-sudo-abuse")
+            assert del_rule_resp.status_code == 200
+
             triage_resp = client.post(
                 "/api/enterprise/ai/triage",
                 json={"title": "C2 Beacon", "severity": "critical", "mitre_technique": "T1071.001", "ai_enabled": False},

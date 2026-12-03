@@ -1226,3 +1226,21 @@ class SiemLogRow(Base):
     action = Column(String, nullable=True, index=True)
     message = Column(String, nullable=False, default="")
     attributes = Column(JSONB, nullable=False, default=dict)
+
+
+class SiemRuleRow(Base):
+    """Tenant-scoped custom Sigma-style SIEM detection rule."""
+
+    __tablename__ = "siem_rules"
+    __table_args__ = (UniqueConstraint("tenant_id", "rule_id", name="uq_siem_rule_tenant_rule_id"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    rule_id = Column(String, nullable=False, index=True)
+    title = Column(String, nullable=False)
+    severity = Column(String, nullable=False, default="medium")
+    mitre_technique = Column(String, nullable=False, default="T1059")
+    field_equals = Column(JSONB, nullable=False, default=dict)
+    field_contains = Column(JSONB, nullable=False, default=dict)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
