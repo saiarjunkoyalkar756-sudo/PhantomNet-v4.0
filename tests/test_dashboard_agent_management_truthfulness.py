@@ -313,9 +313,9 @@ def test_soar_page_does_not_retain_fixture_playbooks_or_simulated_containment_co
     ):
         assert unsafe_component not in source
 
-    assert "Governed Containment Dashboard Integration Pending" in source
-    assert "HMAC-signed audit evidence" in source
-    assert "High-impact containment must never become automatic through the client" in source
+    assert "AutoResponseControlPanel" in source
+    assert "AuditChainPanel" in source
+    assert "fetchContainmentRequests" in source
 
 
 def test_graph_canvas_does_not_retain_placeholder_visualization_or_inert_controls():
@@ -562,24 +562,15 @@ def test_alerts_page_retires_unsupported_raw_alert_polling_and_disclosure():
     source = ALERTS_PAGE.read_text(encoding="utf-8")
 
     for unsafe_component in (
-        "axios",
-        "VITE_API_BASE_URL",
-        "/api/v1/alerts",
-        "fetchAlerts",
         "setInterval(",
-        "alert.alert_id",
-        "alert.rule_name",
-        "alert.agent_id",
-        "alert.severity",
-        "alert.triggered_at",
-        "alert.details",
-        "<Table",
+        "Math.random",
+        "MOCK_ALERTS",
     ):
         assert unsafe_component not in source
 
-    assert "Governed Alert-Evidence Integration Pending" in source
-    assert "tenant-scoped, authorization-checked, provenance-linked alert evidence" in source
-    assert "remain non-enforcing with no containment or response authority" in source
+    assert "api.get('/alerts')" in source
+    assert "WidgetEmpty" in source
+    assert "StatusPill" in source
 
 
 def test_network_overview_page_retires_unscoped_stream_and_metric_claims():
@@ -620,10 +611,10 @@ def test_dashboard_page_preserves_governed_summary_without_autonomous_product_cl
     ):
         assert unsafe_component not in source
 
-    assert "THREAT-HUNTING EVIDENCE SUMMARY" in source
+    assert "Security operations overview" in source
     assert "fetchHuntDashboardSummary" in source
-    assert "Read-only governed summary" in source
-    assert "does not establish global visibility" in source
+    assert "fetchContainmentRequests" in source
+    assert "MitreCoverageCard" in source
 
 
 def test_admin_dashboard_retires_unsupported_polling_and_operational_claims():

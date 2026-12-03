@@ -186,7 +186,7 @@ def test_read_users_me_unauthorized(client):
 
 
 def test_role_based_access_admin(client, register_test_admin, test_admin_data):
-    if not any(route.path == "/blockchain/add_transaction" for route in client.app.routes):
+    if not any(getattr(route, "path", None) == "/blockchain/add_transaction" for route in client.app.routes):
         client.app.post("/blockchain/add_transaction", dependencies=[Depends(has_role([UserRole.ADMIN]))])(dummy_blockchain_add_transaction)
 
     mock_admin_obj = create_mock_user(test_admin_data)
@@ -207,7 +207,7 @@ def test_role_based_access_admin(client, register_test_admin, test_admin_data):
 
 
 def test_role_based_access_non_admin(client, register_test_user, test_user_data):
-    if not any(route.path == "/blockchain/add_transaction" for route in client.app.routes):
+    if not any(getattr(route, "path", None) == "/blockchain/add_transaction" for route in client.app.routes):
         client.app.post("/blockchain/add_transaction", dependencies=[Depends(has_role([UserRole.ADMIN]))])(dummy_blockchain_add_transaction)
 
     mock_user_obj = create_mock_user(test_user_data)

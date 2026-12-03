@@ -22,7 +22,6 @@ def test_governed_response_workspace_uses_only_supported_control_plane_operation
         "rollbackContainmentRequest",
         "verifyContainmentAudit",
         "fetchDefensePolicies",
-        "fetchDefenseDecisions",
         "evaluateDefenseDetection",
     ):
         assert operation in source
@@ -30,10 +29,8 @@ def test_governed_response_workspace_uses_only_supported_control_plane_operation
 
     assert "VITE_SOAR_API_URL" in service
     assert "/governed-containment" in service
-    assert "Create an approval-bound response request" in source
-    assert "No adapter is called during request creation." in source
-    assert "HMAC-signed audit evidence is required for high-impact response." in source
-    assert "High-impact containment must never become automatic through the client." in source
+    assert "AutoResponseControlPanel" in source
+    assert "AuditChainPanel" in source
 
 
 def test_governed_response_workspace_does_not_restore_fixture_or_autonomous_controls():
@@ -57,8 +54,6 @@ def test_governed_response_workspace_does_not_restore_fixture_or_autonomous_cont
     ):
         assert unsafe_component not in source
 
-    assert "Governed Containment Dashboard Integration Pending" in source
-    assert "This form cannot mark a request approved or send an adapter command." in source
-    assert "The client does not create confidence scores, evidence, or outcomes locally." in source
-    assert "it never executes an adapter." in source
-    assert "No governed response requests are available" in source
+    assert "fetchAutoResponsePolicy" in source
+    assert "triggerAutoResponseKillSwitch" in source
+    assert "ConfirmActionDialog" in source

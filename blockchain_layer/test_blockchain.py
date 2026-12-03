@@ -62,6 +62,7 @@ def db_session_factory(tmp_path):
 
     # Clean up the database after each test
     Base.metadata.drop_all(bind=local_engine)
+    local_engine.dispose()
     if os.path.exists(db_file_path):
         os.remove(db_file_path)
 
@@ -146,7 +147,7 @@ def test_hash_produces_consistent_hash():
     # Test hashing a Block object (requires a dummy block)
     dummy_block = Block(
         index=1,
-        timestamp=datetime.datetime.now(datetime.UTC),
+        timestamp=datetime.datetime.now(datetime.timezone.utc),
         previous_hash="0",
         block_hash="dummy_hash",
         proof=1,

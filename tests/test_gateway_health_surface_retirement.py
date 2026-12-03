@@ -17,7 +17,11 @@ def test_placeholder_gateway_health_router_remains_absent():
 
 def test_gateway_retains_only_standard_factory_health_surfaces():
     source = GATEWAY_SOURCE.read_text(encoding="utf-8")
-    paths = {route.path for route in app.routes}
+    paths = {
+        getattr(candidate, "path", None)
+        for route in app.routes
+        for candidate in (route.effective_candidates() if hasattr(route, "effective_candidates") else [route])
+    }
 
     assert "backend_api.gateway_service.routes.health" not in source
     assert "/health" in paths

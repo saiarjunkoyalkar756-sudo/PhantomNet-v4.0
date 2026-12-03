@@ -247,7 +247,11 @@ async def test_observer_fails_closed_when_proposal_audit_configuration_is_missin
 def test_autonomous_defense_routes_are_wired_without_an_execution_endpoint():
     from backend_api.soar_engine.app import app
 
-    paths = {route.path for route in app.routes}
+    paths = {
+        getattr(candidate, "path", None)
+        for route in app.routes
+        for candidate in (route.effective_candidates() if hasattr(route, "effective_candidates") else [route])
+    }
     assert "/api/soar/governed-containment/autonomous-defense/policies" in paths
     assert "/api/soar/governed-containment/autonomous-defense/decisions" in paths
     assert "/api/soar/governed-containment/autonomous-defense/evaluate" in paths

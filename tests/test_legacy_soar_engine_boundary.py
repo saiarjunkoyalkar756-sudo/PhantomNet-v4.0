@@ -48,7 +48,11 @@ def test_soar_engine_source_does_not_retain_legacy_executor_or_approval_componen
 
 
 def test_soar_engine_retains_governed_containment_router_before_legacy_catch_all():
-    route_paths = [getattr(route, "path", "") for route in soar_engine.app.routes]
+    route_paths = [
+        getattr(candidate, "path", "")
+        for route in soar_engine.app.routes
+        for candidate in (route.effective_candidates() if hasattr(route, "effective_candidates") else [route])
+    ]
 
     assert "/api/soar/governed-containment/requests" in route_paths
     assert "/api/{legacy_path:path}" in route_paths
