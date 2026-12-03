@@ -49,9 +49,10 @@ def test_threat_intelligence_container_and_compose_healthcheck_target_the_real_s
 
 def test_threat_intelligence_routes_require_existing_alerts_read_capability():
     guarded_routes = {
-        route.path: route
+        candidate.path: candidate
         for route in threat_main.app.routes
-        if getattr(route, "path", "") in {"/api/threat-intel/lookup", "/api/threat-intel/bulk"}
+        for candidate in (route.effective_candidates() if hasattr(route, "effective_candidates") else [route])
+        if getattr(candidate, "path", "") in {"/api/threat-intel/lookup", "/api/threat-intel/bulk"}
     }
 
     assert set(guarded_routes) == {"/api/threat-intel/lookup", "/api/threat-intel/bulk"}

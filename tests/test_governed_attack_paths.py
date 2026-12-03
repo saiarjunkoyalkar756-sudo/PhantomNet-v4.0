@@ -176,7 +176,11 @@ def test_governed_attack_path_query_is_bounded_and_rejects_undeclared_input():
 def test_governed_attack_path_router_is_wired_under_the_api_prefix():
     from backend_api.attack_graph_engine.main import app
 
-    paths = {route.path for route in app.routes}
+    paths = {
+        getattr(candidate, "path", None)
+        for route in app.routes
+        for candidate in (route.effective_candidates() if hasattr(route, "effective_candidates") else [route])
+    }
     assert "/api/governed-attack-paths/refresh" in paths
     assert "/api/governed-attack-paths/analyze" in paths
 

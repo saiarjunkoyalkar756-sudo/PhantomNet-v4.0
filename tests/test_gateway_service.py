@@ -57,7 +57,7 @@ def test_rate_limiting():
         mock_pipe.execute.return_value = [101, True]  # 101 requests is over the 100 limit
         mock_redis.pipeline.return_value = mock_pipe
 
-        response = client.get("/health")
+        response = client.get("/api/auth/me")
         assert response.status_code == 429
         assert "Too Many Requests" in response.json()["detail"]
 

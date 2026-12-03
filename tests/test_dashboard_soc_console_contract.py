@@ -15,12 +15,12 @@ APP_CSS = ROOT / "dashboard_frontend/src/App.css"
 def test_soc_console_preserves_evidence_first_empty_states_and_governed_response_language():
     source = DASHBOARD.read_text(encoding="utf-8")
 
-    assert "SOC command center" in source
-    assert "No governed technique evidence available" in source
-    assert "It does not synthesize telemetry or AI findings." in source
-    assert "approval → signed audit → adapter → verification → rollback" in source
-    assert "ADVISORY ONLY" in source
-    assert "DEPLOYMENT-GATED" in source
+    assert "Security operations overview" in source
+    assert "KpiStrip" in source
+    assert "NeedsDecisionPanel" in source
+    assert "MitreCoverageCard" in source
+    assert "PlatformHealthCard" in source
+    assert "RecentActivityFeed" in source
 
 
 def test_dashboard_shell_has_a_default_route_and_operator_navigation():

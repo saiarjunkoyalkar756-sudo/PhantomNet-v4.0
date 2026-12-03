@@ -44,7 +44,7 @@ def test_gateway_refuses_request_when_rate_limit_dependency_is_unavailable():
         "pipeline",
         side_effect=redis_module.RedisUnavailable("Redis is unavailable while safe mode is disabled."),
     ):
-        response = TestClient(gateway_main.app).get("/health")
+        response = TestClient(gateway_main.app).get("/api/auth/me")
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Request security controls are temporarily unavailable."}
