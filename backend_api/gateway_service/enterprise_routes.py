@@ -24,8 +24,16 @@ from backend_api.networking.telemetry_analyzer import (
 from backend_api.sandbox_service.static_analyzer import inspect_artifact_statically
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.iam_service.policy import require_capability
-from backend_api.shared.database import AgentInventoryRow, SessionLocal, SiemLogRow, SiemRuleRow, engine
-from backend_api.shared.tenant_metering import TenantMeteringStore
+from backend_api.shared.database import (
+    AgentInventoryRow,
+    IngestionApiKeyRow,
+    SessionLocal,
+    SiemLogRow,
+    SiemRuleRow,
+    TenantUsageRow,
+    engine,
+)
+from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
 from backend_api.siem_ingest_service.rule_engine import (
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
@@ -53,6 +61,8 @@ def _ensure_siem_tables() -> None:
         SiemLogRow.__table__.create(bind=engine, checkfirst=True)
         SiemRuleRow.__table__.create(bind=engine, checkfirst=True)
         AgentInventoryRow.__table__.create(bind=engine, checkfirst=True)
+        IngestionApiKeyRow.__table__.create(bind=engine, checkfirst=True)
+        TenantUsageRow.__table__.create(bind=engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
@@ -366,6 +376,8 @@ async def analyze_network_telemetry(
     )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="network_flows_analyzed", amount=len(flows))
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="dns_queries_analyzed", amount=len(dns_queries))
+    _persist_usage(tenant_id, "network_flows_analyzed", len(flows))
+    _persist_usage(tenant_id, "dns_queries_analyzed", len(dns_queries))
     return {
         "tenant_id": tenant_id,
         "finding_count": len(findings),
@@ -423,6 +435,7 @@ async def evaluate_siem_logs(
     if payload.persist and events:
         _persist_siem_events(events)
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
+    _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     return {
         "tenant_id": tenant_id,
@@ -737,6 +750,29 @@ async def analyze_enterprise_sandbox(
     }
 
 
+def _persist_usage(tenant_id: str, metric: str, amount: int) -> None:
+    if amount <= 0:
+        return
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(TenantUsageRow)
+                .filter(TenantUsageRow.tenant_id == tenant_id, TenantUsageRow.metric == metric)
+                .first()
+            )
+            if row:
+                row.count += amount
+            else:
+                db.add(TenantUsageRow(tenant_id=tenant_id, metric=metric, count=amount))
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
 @router.post("/metering/keys", status_code=201)
 async def issue_ingestion_key(
     payload: IssueIngestionKeyRequest,
@@ -744,6 +780,25 @@ async def issue_ingestion_key(
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=payload.name)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                IngestionApiKeyRow(
+                    key_id=rec.key_id,
+                    tenant_id=tenant_id,
+                    name=rec.name,
+                    key_prefix=rec.key_prefix,
+                    key_digest=rec.key_digest,
+                    revoked=False,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return {
         "tenant_id": tenant_id,
         "key_id": rec.key_id,
@@ -757,7 +812,30 @@ async def issue_ingestion_key(
 @router.get("/metering/keys")
 async def list_ingestion_keys(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    keys: list[IngestionApiKeyRecord] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = db.query(IngestionApiKeyRow).filter(IngestionApiKeyRow.tenant_id == tenant_id).all()
+            keys = [
+                IngestionApiKeyRecord(
+                    key_id=r.key_id,
+                    tenant_id=r.tenant_id,
+                    name=r.name,
+                    key_prefix=r.key_prefix,
+                    key_digest=r.key_digest,
+                    created_at=r.created_at.isoformat(),
+                    revoked=bool(r.revoked),
+                )
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        keys = []
+    if not keys:
+        keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
     return {
         "tenant_id": tenant_id,
         "keys": [
@@ -779,7 +857,25 @@ async def revoke_ingestion_key(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    if not _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id):
+    revoked = _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(IngestionApiKeyRow)
+                .filter(IngestionApiKeyRow.tenant_id == tenant_id, IngestionApiKeyRow.key_id == key_id)
+                .first()
+            )
+            if row:
+                row.revoked = True
+                db.commit()
+                revoked = True
+        finally:
+            db.close()
+    except Exception:
+        pass
+    if not revoked:
         raise HTTPException(status_code=404, detail="Ingestion API key not found")
     return {"tenant_id": tenant_id, "revoked": key_id}
 
@@ -787,9 +883,22 @@ async def revoke_ingestion_key(
 @router.get("/metering/usage")
 async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    usage: dict[str, int] = {}
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = db.query(TenantUsageRow).filter(TenantUsageRow.tenant_id == tenant_id).all()
+            usage = {r.metric: int(r.count) for r in rows}
+        finally:
+            db.close()
+    except Exception:
+        usage = {}
+    if not usage:
+        usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
     return {
         "tenant_id": tenant_id,
-        "usage": _TENANT_METERING.get_usage(tenant_id=tenant_id),
+        "usage": usage,
     }
 
 
@@ -800,7 +909,37 @@ async def ship_siem_logs_with_ingest_key(
     x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
 ):
     """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
-    verified = _TENANT_METERING.verify_key(tenant_id=x_tenant_id.strip(), raw_token=x_ingest_key.strip())
+    tid = x_tenant_id.strip()
+    verified = _TENANT_METERING.verify_key(tenant_id=tid, raw_token=x_ingest_key.strip())
+    if not verified:
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                digest = TenantMeteringStore._hash_key(x_ingest_key.strip())
+                row = (
+                    db.query(IngestionApiKeyRow)
+                    .filter(
+                        IngestionApiKeyRow.tenant_id == tid,
+                        IngestionApiKeyRow.key_digest == digest,
+                        IngestionApiKeyRow.revoked.is_(False),
+                    )
+                    .first()
+                )
+                if row:
+                    verified = IngestionApiKeyRecord(
+                        key_id=row.key_id,
+                        tenant_id=row.tenant_id,
+                        name=row.name,
+                        key_prefix=row.key_prefix,
+                        key_digest=row.key_digest,
+                        created_at=row.created_at.isoformat(),
+                        revoked=False,
+                    )
+            finally:
+                db.close()
+        except Exception:
+            pass
     if not verified:
         raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
 
@@ -812,6 +951,7 @@ async def ship_siem_logs_with_ingest_key(
     if payload.persist and events:
         _persist_siem_events(events)
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
+    _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     return {
         "tenant_id": tenant_id,
@@ -1001,6 +1141,29 @@ async def analyze_enterprise_sandbox(
     }
 
 
+def _persist_usage(tenant_id: str, metric: str, amount: int) -> None:
+    if amount <= 0:
+        return
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(TenantUsageRow)
+                .filter(TenantUsageRow.tenant_id == tenant_id, TenantUsageRow.metric == metric)
+                .first()
+            )
+            if row:
+                row.count += amount
+            else:
+                db.add(TenantUsageRow(tenant_id=tenant_id, metric=metric, count=amount))
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
 @router.post("/metering/keys", status_code=201)
 async def issue_ingestion_key(
     payload: IssueIngestionKeyRequest,
@@ -1008,6 +1171,25 @@ async def issue_ingestion_key(
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=payload.name)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                IngestionApiKeyRow(
+                    key_id=rec.key_id,
+                    tenant_id=tenant_id,
+                    name=rec.name,
+                    key_prefix=rec.key_prefix,
+                    key_digest=rec.key_digest,
+                    revoked=False,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return {
         "tenant_id": tenant_id,
         "key_id": rec.key_id,
@@ -1021,7 +1203,30 @@ async def issue_ingestion_key(
 @router.get("/metering/keys")
 async def list_ingestion_keys(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    keys: list[IngestionApiKeyRecord] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = db.query(IngestionApiKeyRow).filter(IngestionApiKeyRow.tenant_id == tenant_id).all()
+            keys = [
+                IngestionApiKeyRecord(
+                    key_id=r.key_id,
+                    tenant_id=r.tenant_id,
+                    name=r.name,
+                    key_prefix=r.key_prefix,
+                    key_digest=r.key_digest,
+                    created_at=r.created_at.isoformat(),
+                    revoked=bool(r.revoked),
+                )
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        keys = []
+    if not keys:
+        keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
     return {
         "tenant_id": tenant_id,
         "keys": [
@@ -1043,7 +1248,25 @@ async def revoke_ingestion_key(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    if not _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id):
+    revoked = _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(IngestionApiKeyRow)
+                .filter(IngestionApiKeyRow.tenant_id == tenant_id, IngestionApiKeyRow.key_id == key_id)
+                .first()
+            )
+            if row:
+                row.revoked = True
+                db.commit()
+                revoked = True
+        finally:
+            db.close()
+    except Exception:
+        pass
+    if not revoked:
         raise HTTPException(status_code=404, detail="Ingestion API key not found")
     return {"tenant_id": tenant_id, "revoked": key_id}
 
@@ -1051,9 +1274,22 @@ async def revoke_ingestion_key(
 @router.get("/metering/usage")
 async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    usage: dict[str, int] = {}
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = db.query(TenantUsageRow).filter(TenantUsageRow.tenant_id == tenant_id).all()
+            usage = {r.metric: int(r.count) for r in rows}
+        finally:
+            db.close()
+    except Exception:
+        usage = {}
+    if not usage:
+        usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
     return {
         "tenant_id": tenant_id,
-        "usage": _TENANT_METERING.get_usage(tenant_id=tenant_id),
+        "usage": usage,
     }
 
 
@@ -1064,7 +1300,37 @@ async def ship_siem_logs_with_ingest_key(
     x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
 ):
     """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
-    verified = _TENANT_METERING.verify_key(tenant_id=x_tenant_id.strip(), raw_token=x_ingest_key.strip())
+    tid = x_tenant_id.strip()
+    verified = _TENANT_METERING.verify_key(tenant_id=tid, raw_token=x_ingest_key.strip())
+    if not verified:
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                digest = TenantMeteringStore._hash_key(x_ingest_key.strip())
+                row = (
+                    db.query(IngestionApiKeyRow)
+                    .filter(
+                        IngestionApiKeyRow.tenant_id == tid,
+                        IngestionApiKeyRow.key_digest == digest,
+                        IngestionApiKeyRow.revoked.is_(False),
+                    )
+                    .first()
+                )
+                if row:
+                    verified = IngestionApiKeyRecord(
+                        key_id=row.key_id,
+                        tenant_id=row.tenant_id,
+                        name=row.name,
+                        key_prefix=row.key_prefix,
+                        key_digest=row.key_digest,
+                        created_at=row.created_at.isoformat(),
+                        revoked=False,
+                    )
+            finally:
+                db.close()
+        except Exception:
+            pass
     if not verified:
         raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
 
@@ -1076,6 +1342,7 @@ async def ship_siem_logs_with_ingest_key(
     if payload.persist and events:
         _persist_siem_events(events)
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
+    _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     return {
         "tenant_id": tenant_id,

@@ -160,8 +160,8 @@ def test_siem_integration_page_does_not_retain_retired_connection_or_event_contr
     ):
         assert unsafe_component not in source
 
-    assert "Governed SIEM Integration Pending" in source
-    assert "tenant-scoped configuration custody, provider authorization" in source
+    assert "listIngestionKeys" in source
+    assert "External Log-Shipper Integration" in source
 
 
 def test_vulnerability_scanner_page_does_not_retain_retired_target_or_finding_controls():

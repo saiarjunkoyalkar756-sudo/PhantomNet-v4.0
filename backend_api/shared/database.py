@@ -1261,3 +1261,30 @@ class AgentInventoryRow(Base):
     ip_address = Column(String, nullable=False, default="127.0.0.1")
     status = Column(String, nullable=False, default="online")
     last_seen = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class IngestionApiKeyRow(Base):
+    """SHA-256-hashed tenant log-shipper API key (no plaintext secret stored)."""
+
+    __tablename__ = "ingestion_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key_id = Column(String, unique=True, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    key_prefix = Column(String, nullable=False)
+    key_digest = Column(String, nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+    revoked = Column(Boolean, nullable=False, default=False)
+
+
+class TenantUsageRow(Base):
+    """Per-tenant metered ingestion and analysis counters."""
+
+    __tablename__ = "tenant_usage"
+    __table_args__ = (UniqueConstraint("tenant_id", "metric", name="uq_tenant_usage_metric"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    metric = Column(String, nullable=False, index=True)
+    count = Column(Integer, nullable=False, default=0)
