@@ -834,6 +834,83 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Create Siem Rule",
+        "operationId": "create_siem_rule_api_enterprise_siem_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSiemRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/siem/rules/{rule_id}": {
+      "delete": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Delete Siem Rule",
+        "operationId": "delete_siem_rule_api_enterprise_siem_rules__rule_id__delete",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/enterprise/ai/triage": {
@@ -848,6 +925,45 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TriageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/cloud/posture": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Evaluate Cloud Posture",
+        "operationId": "evaluate_cloud_posture_api_enterprise_cloud_posture_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudPostureRequest"
               }
             }
           },
@@ -985,6 +1101,113 @@
           "password"
         ],
         "title": "Body_login_for_access_token_api_auth_token_post"
+      },
+      "CloudPostureRequest": {
+        "properties": {
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CloudResourceInput"
+            },
+            "type": "array",
+            "title": "Resources"
+          }
+        },
+        "type": "object",
+        "title": "CloudPostureRequest"
+      },
+      "CloudResourceInput": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": "aws"
+          },
+          "resource_type": {
+            "type": "string",
+            "title": "Resource Type",
+            "default": "s3_bucket"
+          },
+          "resource_id": {
+            "type": "string",
+            "title": "Resource Id"
+          },
+          "public_access": {
+            "type": "boolean",
+            "title": "Public Access",
+            "default": false
+          },
+          "encrypted": {
+            "type": "boolean",
+            "title": "Encrypted",
+            "default": true
+          },
+          "imdsv2_required": {
+            "type": "boolean",
+            "title": "Imdsv2 Required",
+            "default": true
+          },
+          "wildcard_admin": {
+            "type": "boolean",
+            "title": "Wildcard Admin",
+            "default": false
+          },
+          "privileged_container": {
+            "type": "boolean",
+            "title": "Privileged Container",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "resource_id"
+        ],
+        "title": "CloudResourceInput"
+      },
+      "CreateSiemRuleRequest": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 3,
+            "title": "Rule Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Title"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity",
+            "default": "high"
+          },
+          "mitre_technique": {
+            "type": "string",
+            "title": "Mitre Technique",
+            "default": "T1059"
+          },
+          "field_equals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Field Equals"
+          },
+          "field_contains": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Field Contains"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "title"
+        ],
+        "title": "CreateSiemRuleRequest"
       },
       "DnsInput": {
         "properties": {

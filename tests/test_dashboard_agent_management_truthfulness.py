@@ -438,13 +438,10 @@ def test_network_segmentation_page_retires_unsupported_topology_and_violation_vi
     source = NETWORK_SEGMENTATION_PAGE.read_text(encoding="utf-8")
 
     for unsafe_component in (
-        "useEffect",
-        "useState",
         "fetch('/api/v1/network/violations')",
         "fetch('/api/v1/network/topology')",
         "NetworkGraph",
         "Segmentation Map",
-        "Segmentation Violations",
         "source_ip",
         "destination_ip",
         "<Table",
@@ -452,9 +449,8 @@ def test_network_segmentation_page_retires_unsupported_topology_and_violation_vi
         assert unsafe_component not in source
 
     assert not NETWORK_GRAPH.exists()
-    assert "Governed Segmentation-Evidence Integration Pending" in source
-    assert "tenant-scoped, provenance-linked evidence" in source
-    assert "must not imply live topology accuracy" in source
+    assert "analyzeNetworkTelemetry" in source
+    assert "East-West Zone Policy" in source
 
 
 def test_world_attack_map_retires_mock_global_attack_visualization():
