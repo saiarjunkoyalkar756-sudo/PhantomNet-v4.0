@@ -58,6 +58,7 @@ from backend_api.shared.database import (
     sync_engine,
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
+from backend_api.siem_ingest_service.clickhouse_sink import CLICKHOUSE_SCHEMA_SQL, ClickHouseEventSink
 from backend_api.siem_ingest_service.rule_engine import (
     CorrelatedIncident,
     DEFAULT_ENTERPRISE_RULES,
@@ -90,6 +91,7 @@ _NETWORK_TRAFFIC_SNAPSHOTS: dict[str, deque[dict[str, Any]]] = defaultdict(lambd
 _SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _THREAT_INTEL_STORE = ThreatIntelStore()
+_CLICKHOUSE_SINK = ClickHouseEventSink()
 _SIEM_TABLE_READY = False
 _INGEST_REPLAY_CACHE: dict[str, float] = {}
 _CORRELATION_EVENT_BUFFER: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=500))
@@ -398,6 +400,11 @@ def _persist_siem_events(events: list[NormalizedSiemEvent]) -> None:
             db.close()
     except Exception:
         # In-memory store retains events when DB is unavailable (e.g., isolated unit tests).
+        pass
+    try:
+        if _CLICKHOUSE_SINK.enabled and events:
+            _CLICKHOUSE_SINK.write_events(events)
+    except Exception:
         pass
 
 
@@ -1193,6 +1200,17 @@ async def list_siem_correlations(current_user=Depends(_enterprise_read_auth)):
         "tenant_id": tenant_id,
         "correlation_count": len(items),
         "correlations": items,
+    }
+
+
+@router.get("/siem/analytics/schema")
+async def get_clickhouse_analytics_schema(current_user=Depends(_enterprise_read_auth)):
+    """Return the external ClickHouse MergeTree DDL schema and sink status."""
+    return {
+        "clickhouse_enabled": _CLICKHOUSE_SINK.enabled,
+        "database": _CLICKHOUSE_SINK.database,
+        "table": _CLICKHOUSE_SINK.table,
+        "schema_sql": CLICKHOUSE_SCHEMA_SQL,
     }
 
 

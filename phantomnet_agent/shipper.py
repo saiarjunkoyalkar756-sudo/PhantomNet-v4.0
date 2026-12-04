@@ -397,6 +397,7 @@ def run_shipper_cycle(
     fim_paths: list[str] | tuple[str, ...] = DEFAULT_FIM_PATHS,
     fim_state_path: str | None = None,
     proc_root: str | None = None,
+    enable_windows: bool = False,
     max_retries: int = 3,
     retry_delay: float = 0.5,
 ) -> dict[str, object]:
@@ -410,8 +411,16 @@ def run_shipper_cycle(
     eve_lines = read_recent_log_lines(eve_log_path) if eve_log_path else []
     fim_events = [json.dumps(ev) for ev in collect_fim_events(watch_paths=fim_paths, state_path=fim_state_path)] if fim_state_path else []
     proc_events = [json.dumps(ev) for ev in collect_process_telemetry(proc_root=proc_root)] if proc_root else []
+    win_events: list[str] = []
+    if enable_windows:
+        from phantomnet_agent.windows_collector import collect_windows_processes, collect_windows_security_events
+
+        win_events = [
+            json.dumps(ev)
+            for ev in (collect_windows_security_events() + collect_windows_processes())
+        ]
     heartbeat_event = json.dumps({"event_type": "agent_heartbeat", "severity": "info", **meta})
-    records = [heartbeat_event] + lines + eve_lines + fim_events + proc_events
+    records = [heartbeat_event] + lines + eve_lines + fim_events + proc_events + win_events
     payload: dict[str, object] = {"records": records, "persist": True}
     batch_id = uuid.uuid4().hex
 
@@ -462,6 +471,10 @@ def main() -> None:
     fim_paths = tuple(p.strip() for p in fim_paths_raw.split(",") if p.strip()) or DEFAULT_FIM_PATHS
     fim_state_path = os.environ.get("PHANTOMNET_FIM_STATE_PATH", "/var/spool/phantomnet/fim_baseline.json")
     proc_root = os.environ.get("PHANTOMNET_PROC_ROOT", "/proc")
+    enable_windows = os.environ.get(
+        "PHANTOMNET_ENABLE_WINDOWS",
+        "true" if platform.system() == "Windows" else "false",
+    ).lower() == "true"
     interval = int(os.environ.get("PHANTOMNET_SHIP_INTERVAL", "60"))
     once = os.environ.get("PHANTOMNET_RUN_ONCE", "false").lower() == "true"
 
@@ -477,6 +490,7 @@ def main() -> None:
                 fim_paths=fim_paths,
                 fim_state_path=fim_state_path,
                 proc_root=proc_root,
+                enable_windows=enable_windows,
             )
             print(json.dumps(res), flush=True)
         except Exception as exc:

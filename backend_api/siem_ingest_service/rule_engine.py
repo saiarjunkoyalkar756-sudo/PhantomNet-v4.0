@@ -101,6 +101,22 @@ DEFAULT_ENTERPRISE_RULES: tuple[SiemRule, ...] = (
         field_equals={"event_type": "process_telemetry"},
         field_in={"severity": frozenset({"high", "critical"})},
     ),
+    SiemRule(
+        rule_id="sigma-windows-service-installed",
+        title="Windows New Service Installed (Event ID 7045)",
+        severity="high",
+        mitre_technique="T1543.003",
+        field_equals={"event_type": "windows_service_installed"},
+        field_in={"severity": frozenset({"high", "critical"})},
+    ),
+    SiemRule(
+        rule_id="sigma-windows-failed-logon",
+        title="Windows Failed Logon Activity (Event ID 4625)",
+        severity="high",
+        mitre_technique="T1110",
+        field_equals={"event_type": "windows_failed_logon"},
+        field_in={"severity": frozenset({"high", "critical"})},
+    ),
 )
 
 

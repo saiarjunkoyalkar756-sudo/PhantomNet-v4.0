@@ -116,3 +116,34 @@ def test_process_telemetry_collection(tmp_path):
     assert ev["pid"] == 1234
     assert ev["ppid"] == 1000
     assert "curl " in str(ev["cmdline"])
+
+
+
+def test_windows_endpoint_collector_events_and_processes():
+    import json
+    from phantomnet_agent.windows_collector import collect_windows_processes, collect_windows_security_events
+
+    fake_events = json.dumps([
+        {"Id": 4625, "ProviderName": "Microsoft-Windows-Security-Auditing", "Message": "An account failed to log on."},
+        {"Id": 7045, "ProviderName": "Service Control Manager", "Message": "A service was installed in the system."},
+    ])
+    sec_events = collect_windows_security_events(runner=lambda _s: fake_events, force_platform=True)
+    assert len(sec_events) == 2
+    assert sec_events[0]["event_type"] == "windows_failed_logon"
+    assert sec_events[1]["event_type"] == "windows_service_installed"
+    assert sec_events[1]["severity"] == "high"
+
+    fake_procs = json.dumps([
+        {
+            "ProcessId": 8888,
+            "ParentProcessId": 4444,
+            "Name": "powershell.exe",
+            "ExecutablePath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "CommandLine": "powershell.exe -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA=",
+        }
+    ])
+    proc_events = collect_windows_processes(runner=lambda _s: fake_procs, force_platform=True)
+    assert len(proc_events) == 1
+    assert proc_events[0]["event_type"] == "process_telemetry"
+    assert proc_events[0]["os_family"] == "windows"
+    assert proc_events[0]["severity"] == "high"

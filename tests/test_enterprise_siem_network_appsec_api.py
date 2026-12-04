@@ -1456,3 +1456,50 @@ def test_misp_stix_threat_intel_ingestion_and_siem_enrichment():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_clickhouse_sink_schema_and_windows_siem_rules():
+    from backend_api.siem_ingest_service.clickhouse_sink import CLICKHOUSE_SCHEMA_SQL, ClickHouseEventSink
+    from backend_api.siem_ingest_service.rule_engine import normalize_log_record
+
+    sink = ClickHouseEventSink(base_url="http://clickhouse.internal:8123")
+    assert sink.enabled is True
+    assert "MergeTree()" in CLICKHOUSE_SCHEMA_SQL
+
+    ev = normalize_log_record(
+        tenant_id="tenant-phase67",
+        raw='{"event_type":"windows_service_installed","severity":"high","os_family":"windows","event_id":7045,"message":"New service installed"}',
+    )
+    ndjson = sink.format_json_each_row([ev]).decode("utf-8")
+    assert '"event_type": "windows_service_installed"' in ndjson
+
+    fake_user = SimpleNamespace(tenant_id="tenant-phase67", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            schema_res = client.get("/api/enterprise/siem/analytics/schema")
+            assert schema_res.status_code == 200
+            assert "phantomnet_siem_events" in schema_res.json()["data"]["schema_sql"]
+
+            eval_res = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        '{"event_type":"windows_service_installed","severity":"high","os_family":"windows","event_id":7045,"message":"Service installed"}',
+                        '{"event_type":"windows_failed_logon","severity":"high","os_family":"windows","event_id":4625,"message":"Failed logon"}',
+                    ],
+                    "persist": False,
+                },
+            )
+            assert eval_res.status_code == 200
+            rids = {d["rule_id"] for d in eval_res.json()["data"]["detections"]}
+            assert "sigma-windows-service-installed" in rids
+            assert "sigma-windows-failed-logon" in rids
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
