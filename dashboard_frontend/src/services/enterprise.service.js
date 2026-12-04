@@ -150,3 +150,39 @@ export const auditPackageDependencies = async ({ dependencies = [] }) =>
 
 export const fetchEnterprisePostureSummary = async () =>
   unwrap(await api.get('/enterprise/posture/summary'));
+
+export const analyzeTlsAndPortScans = async ({ tlsSessions = [], portProbes = [] }) =>
+  unwrap(
+    await api.post('/enterprise/network/tls-scan', {
+      tls_sessions: tlsSessions,
+      port_probes: portProbes,
+    }),
+  );
+
+export const registerWebhookConnector = async ({ name, provider, url, signingSecret }) =>
+  unwrap(
+    await api.post('/enterprise/integrations/webhooks', {
+      name,
+      provider,
+      url,
+      signing_secret: signingSecret,
+    }),
+  );
+
+export const listWebhookConnectors = async () =>
+  unwrap(await api.get('/enterprise/integrations/webhooks'));
+
+export const deleteWebhookConnector = async ({ webhookId }) =>
+  unwrap(await api.delete(`/enterprise/integrations/webhooks/${encodeURIComponent(webhookId)}`));
+
+export const anchorBlockchainAudit = async ({ artifactId, payloadSha256, category = 'forensic_evidence' }) =>
+  unwrap(
+    await api.post('/enterprise/blockchain/anchor', {
+      artifact_id: artifactId,
+      payload_sha256: payloadSha256,
+      category,
+    }),
+  );
+
+export const fetchBlockchainChain = async () =>
+  unwrap(await api.get('/enterprise/blockchain/chain'));

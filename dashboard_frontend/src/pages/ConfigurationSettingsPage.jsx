@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Trash2, BarChart3 } from 'lucide-react';
+import { KeyRound, Trash2, BarChart3, Webhook } from 'lucide-react';
 
 import PageHeader from '@/components/shared/PageHeader';
 import SettingsForm from '@/features/settings/components/SettingsForm';
 import {
+  deleteWebhookConnector,
   fetchTenantUsage,
   issueIngestionKey,
   listIngestionKeys,
+  listWebhookConnectors,
+  registerWebhookConnector,
   revokeIngestionKey,
 } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
@@ -16,13 +19,22 @@ const ConfigurationSettingsPage = () => {
   const [usage, setUsage] = useState({});
   const [keyName, setKeyName] = useState('prod-log-shipper');
   const [issuedToken, setIssuedToken] = useState(null);
+  const [webhooks, setWebhooks] = useState([]);
+  const [whName, setWhName] = useState('soc-slack');
+  const [whUrl, setWhUrl] = useState('');
+  const [whSecret, setWhSecret] = useState('');
   const [error, setError] = useState(null);
 
   const loadMetering = useCallback(async () => {
     try {
-      const [keysRes, usageRes] = await Promise.all([listIngestionKeys(), fetchTenantUsage()]);
+      const [keysRes, usageRes, whRes] = await Promise.all([
+        listIngestionKeys(),
+        fetchTenantUsage(),
+        listWebhookConnectors(),
+      ]);
       setKeys(keysRes?.keys || []);
       setUsage(usageRes?.usage || {});
+      setWebhooks(whRes?.webhooks || []);
     } catch (err) {
       setError(err?.message || 'Unable to load tenant metering & ingestion keys.');
     }
@@ -30,11 +42,12 @@ const ConfigurationSettingsPage = () => {
 
   useEffect(() => {
     let active = true;
-    Promise.all([listIngestionKeys(), fetchTenantUsage()])
-      .then(([keysRes, usageRes]) => {
+    Promise.all([listIngestionKeys(), fetchTenantUsage(), listWebhookConnectors()])
+      .then(([keysRes, usageRes, whRes]) => {
         if (!active) return;
         setKeys(keysRes?.keys || []);
         setUsage(usageRes?.usage || {});
+        setWebhooks(whRes?.webhooks || []);
       })
       .catch((err) => {
         if (!active) return;
@@ -65,6 +78,35 @@ const ConfigurationSettingsPage = () => {
       await loadMetering();
     } catch (err) {
       setError(err?.message || 'Failed to revoke ingestion API key.');
+    }
+  };
+
+  const handleRegisterWebhook = async (e) => {
+    e.preventDefault();
+    if (!whUrl.trim() || whSecret.length < 8) return;
+    setError(null);
+    try {
+      await registerWebhookConnector({
+        name: whName.trim(),
+        provider: 'custom_webhook',
+        url: whUrl.trim(),
+        signingSecret: whSecret,
+      });
+      setWhUrl('');
+      setWhSecret('');
+      await loadMetering();
+    } catch (err) {
+      setError(err?.message || 'Failed to register webhook connector.');
+    }
+  };
+
+  const handleDeleteWebhook = async (webhookId) => {
+    setError(null);
+    try {
+      await deleteWebhookConnector({ webhookId });
+      await loadMetering();
+    } catch (err) {
+      setError(err?.message || 'Failed to remove webhook connector.');
     }
   };
 
@@ -158,6 +200,62 @@ const ConfigurationSettingsPage = () => {
           </div>
         </section>
       </div>
+
+      <section className="soc-card space-y-4 p-5 text-xs">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--soc-text)]">
+          <Webhook size={16} />
+          SSRF-Guarded Webhook Integrations
+        </h2>
+        <form onSubmit={handleRegisterWebhook} className="grid grid-cols-1 gap-2 md:grid-cols-4">
+          <input
+            value={whName}
+            onChange={(e) => setWhName(e.target.value)}
+            placeholder="Connector name"
+            className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2"
+          />
+          <input
+            value={whUrl}
+            onChange={(e) => setWhUrl(e.target.value)}
+            placeholder="https://hooks.slack.com/..."
+            className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2 font-mono md:col-span-2"
+          />
+          <div className="flex gap-2">
+            <input
+              type="password"
+              value={whSecret}
+              onChange={(e) => setWhSecret(e.target.value)}
+              placeholder="HMAC secret (8+ chars)"
+              className="flex-1 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2 font-mono"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-[var(--soc-blue)] px-4 py-2 font-semibold text-white hover:opacity-90"
+            >
+              Add
+            </button>
+          </div>
+        </form>
+        <div className="space-y-2">
+          {webhooks.map((w) => (
+            <div
+              key={w.webhook_id}
+              className="flex items-center justify-between rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2"
+            >
+              <div>
+                <span className="font-semibold text-[var(--soc-text)]">{w.name}</span>
+                <span className="ml-2 font-mono text-[var(--soc-muted)]">{w.url}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeleteWebhook(w.webhook_id)}
+                className="rounded border border-[var(--soc-line)] p-1 text-[var(--soc-muted)] hover:text-[var(--soc-sev-critical)]"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <SettingsForm />
     </div>

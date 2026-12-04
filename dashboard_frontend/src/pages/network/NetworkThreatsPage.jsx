@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Activity, Network, ShieldAlert } from 'lucide-react';
 
-import { analyzeNetworkTelemetry } from '@/services/enterprise.service';
+import { analyzeNetworkTelemetry, analyzeTlsAndPortScans } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const NetworkThreatsPage = () => {
@@ -12,6 +12,8 @@ const NetworkThreatsPage = () => {
   const [srcZone, setSrcZone] = useState('app');
   const [dstZone, setDstZone] = useState('db');
   const [allowedPort, setAllowedPort] = useState('5432');
+  const [ja3Hash, setJa3Hash] = useState('');
+  const [tlsVersion, setTlsVersion] = useState('TLSv1.3');
   const [findings, setFindings] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -43,7 +45,22 @@ const NetworkThreatsPage = () => {
         },
       ];
       const res = await analyzeNetworkTelemetry({ flows, dnsQueries, segmentationRules });
-      setFindings(res?.findings || []);
+      let combined = res?.findings || [];
+      if (ja3Hash.trim() || tlsVersion !== 'TLSv1.3') {
+        const tlsRes = await analyzeTlsAndPortScans({
+          tlsSessions: [
+            {
+              src_ip: srcIp.trim(),
+              dst_ip: dstIp.trim(),
+              dst_port: portNum,
+              ja3_hash: ja3Hash.trim(),
+              tls_version: tlsVersion,
+            },
+          ],
+        });
+        combined = [...combined, ...(tlsRes?.findings || [])];
+      }
+      setFindings(combined);
     } catch (err) {
       setError(err?.message || 'Unable to analyze network telemetry.');
     } finally {
@@ -134,6 +151,29 @@ const NetworkThreatsPage = () => {
               className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono text-[11px]"
             />
           </label>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <label className="space-y-1">
+              <span className="text-[var(--soc-muted)]">Optional JA3 Hash</span>
+              <input
+                value={ja3Hash}
+                onChange={(e) => setJa3Hash(e.target.value)}
+                placeholder="32-char MD5"
+                className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono text-[11px]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[var(--soc-muted)]">TLS Version</span>
+              <select
+                value={tlsVersion}
+                onChange={(e) => setTlsVersion(e.target.value)}
+                className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5"
+              >
+                <option value="TLSv1.3">TLSv1.3</option>
+                <option value="TLSv1.2">TLSv1.2</option>
+                <option value="TLSv1.0">TLSv1.0</option>
+              </select>
+            </label>
+          </div>
           <button
             type="submit"
             disabled={loading}

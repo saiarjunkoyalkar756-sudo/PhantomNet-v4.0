@@ -79,6 +79,66 @@ def _ensure_siem_tables() -> None:
         _SIEM_TABLE_READY = True
 
 
+def _upsert_agent_heartbeat(
+    *,
+    tenant_id: str,
+    agent_id: str,
+    hostname: str,
+    os_family: str,
+    agent_version: str,
+    ip_address: str,
+    status: str,
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    record = {
+        "tenant_id": tenant_id,
+        "agent_id": agent_id.strip(),
+        "hostname": hostname.strip(),
+        "os_family": os_family.strip().lower(),
+        "agent_version": agent_version.strip(),
+        "ip_address": ip_address.strip(),
+        "status": status.strip().lower(),
+        "last_seen": now.isoformat(),
+    }
+    with _SIEM_LOG_LOCK:
+        _AGENT_INVENTORY[tenant_id][record["agent_id"]] = record
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            existing = (
+                db.query(AgentInventoryRow)
+                .filter(AgentInventoryRow.tenant_id == tenant_id, AgentInventoryRow.agent_id == record["agent_id"])
+                .first()
+            )
+            if existing:
+                existing.hostname = record["hostname"]
+                existing.os_family = record["os_family"]
+                existing.agent_version = record["agent_version"]
+                existing.ip_address = record["ip_address"]
+                existing.status = record["status"]
+                existing.last_seen = now
+            else:
+                db.add(
+                    AgentInventoryRow(
+                        tenant_id=tenant_id,
+                        agent_id=record["agent_id"],
+                        hostname=record["hostname"],
+                        os_family=record["os_family"],
+                        agent_version=record["agent_version"],
+                        ip_address=record["ip_address"],
+                        status=record["status"],
+                        last_seen=now,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return record
+
+
 def _get_tenant_rules(tenant_id: str) -> list[SiemRule]:
     custom: list[SiemRule] = []
     try:
@@ -488,6 +548,17 @@ async def evaluate_siem_logs(
     ]
     if payload.persist and events:
         _persist_siem_events(events)
+        for ev in events:
+            if ev.event_type == "agent_heartbeat" and ev.attributes.get("agent_id"):
+                _upsert_agent_heartbeat(
+                    tenant_id=tenant_id,
+                    agent_id=str(ev.attributes.get("agent_id")),
+                    hostname=str(ev.attributes.get("hostname", "unknown")),
+                    os_family=str(ev.attributes.get("os_family", "linux")),
+                    agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
+                    ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
+                    status=str(ev.attributes.get("status", "online")),
+                )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
@@ -1170,6 +1241,17 @@ async def ship_siem_logs_with_ingest_key(
     ]
     if payload.persist and events:
         _persist_siem_events(events)
+        for ev in events:
+            if ev.event_type == "agent_heartbeat" and ev.attributes.get("agent_id"):
+                _upsert_agent_heartbeat(
+                    tenant_id=tenant_id,
+                    agent_id=str(ev.attributes.get("agent_id")),
+                    hostname=str(ev.attributes.get("hostname", "unknown")),
+                    os_family=str(ev.attributes.get("os_family", "linux")),
+                    agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
+                    ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
+                    status=str(ev.attributes.get("status", "online")),
+                )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
@@ -1727,6 +1809,17 @@ async def ship_siem_logs_with_ingest_key(
     ]
     if payload.persist and events:
         _persist_siem_events(events)
+        for ev in events:
+            if ev.event_type == "agent_heartbeat" and ev.attributes.get("agent_id"):
+                _upsert_agent_heartbeat(
+                    tenant_id=tenant_id,
+                    agent_id=str(ev.attributes.get("agent_id")),
+                    hostname=str(ev.attributes.get("hostname", "unknown")),
+                    os_family=str(ev.attributes.get("os_family", "linux")),
+                    agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
+                    ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
+                    status=str(ev.attributes.get("status", "online")),
+                )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)

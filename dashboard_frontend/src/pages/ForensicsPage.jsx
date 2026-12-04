@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { FileCheck2, ShieldAlert } from 'lucide-react';
+import { FileCheck2, Link2, ShieldAlert } from 'lucide-react';
 
-import { verifyForensicCustody } from '@/services/enterprise.service';
+import { anchorBlockchainAudit, verifyForensicCustody } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const ForensicsPage = () => {
@@ -9,6 +9,7 @@ const ForensicsPage = () => {
   const [content, setContent] = useState('');
   const [expectedSha256, setExpectedSha256] = useState('');
   const [result, setResult] = useState(null);
+  const [anchoredBlock, setAnchoredBlock] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -24,10 +25,25 @@ const ForensicsPage = () => {
         expectedSha256: expectedSha256.trim() || null,
       });
       setResult(res);
+      setAnchoredBlock(null);
     } catch (err) {
       setError(err?.message || 'Unable to verify forensic artifact.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAnchor = async () => {
+    if (!result) return;
+    setError(null);
+    try {
+      const blk = await anchorBlockchainAudit({
+        artifactId: result.artifact_name,
+        payloadSha256: result.computed_sha256,
+      });
+      setAnchoredBlock(blk);
+    } catch (err) {
+      setError(err?.message || 'Unable to anchor evidence digest.');
     }
   };
 
@@ -106,6 +122,19 @@ const ForensicsPage = () => {
                 <p>SHA-256: {result.computed_sha256}</p>
                 <p>HMAC Seal: {result.signature_hex}</p>
               </div>
+              <button
+                type="button"
+                onClick={handleAnchor}
+                className="inline-flex items-center gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2 text-xs font-medium text-[var(--soc-text)] hover:bg-[var(--soc-panel-hover)]"
+              >
+                <Link2 size={14} />
+                Anchor to Audit Chain
+              </button>
+              {anchoredBlock && (
+                <div className="rounded-lg border border-[var(--soc-sev-ok-border)] bg-[var(--soc-sev-ok-bg)] p-3 font-mono text-[11px]">
+                  Anchored Block #{anchoredBlock.index}: {anchoredBlock.block_hash}
+                </div>
+              )}
             </div>
           )}
         </section>
