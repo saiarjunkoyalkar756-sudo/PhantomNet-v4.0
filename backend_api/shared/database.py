@@ -1288,3 +1288,35 @@ class TenantUsageRow(Base):
     tenant_id = Column(String, nullable=False, index=True)
     metric = Column(String, nullable=False, index=True)
     count = Column(Integer, nullable=False, default=0)
+
+
+class WebhookConnectorRow(Base):
+    """Tenant-scoped SSRF-guarded outbound webhook connector (stores SHA-256 secret digest only)."""
+
+    __tablename__ = "webhook_connectors"
+
+    id = Column(Integer, primary_key=True, index=True)
+    webhook_id = Column(String, unique=True, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    provider = Column(String, nullable=False)
+    url = Column(String, nullable=False)
+    secret_digest = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class AuditChainBlockRow(Base):
+    """Hash-linked immutable forensic/audit block per tenant."""
+
+    __tablename__ = "audit_chain_blocks"
+    __table_args__ = (UniqueConstraint("tenant_id", "block_index", name="uq_audit_chain_tenant_index"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    block_index = Column(Integer, nullable=False, index=True)
+    artifact_id = Column(String, nullable=False, index=True)
+    payload_sha256 = Column(String, nullable=False)
+    category = Column(String, nullable=False, default="forensic_evidence")
+    previous_hash = Column(String, nullable=False)
+    block_hash = Column(String, nullable=False, index=True)
+    timestamp = Column(String, nullable=False)

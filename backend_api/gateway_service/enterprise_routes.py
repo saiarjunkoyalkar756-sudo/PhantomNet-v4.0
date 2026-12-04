@@ -37,11 +37,13 @@ from backend_api.security.webhook_guard import (
 from backend_api.iam_service.policy import require_capability
 from backend_api.shared.database import (
     AgentInventoryRow,
+    AuditChainBlockRow,
     IngestionApiKeyRow,
     SessionLocal,
     SiemLogRow,
     SiemRuleRow,
     TenantUsageRow,
+    WebhookConnectorRow,
     sync_engine,
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
@@ -76,6 +78,8 @@ def _ensure_siem_tables() -> None:
         AgentInventoryRow.__table__.create(bind=sync_engine, checkfirst=True)
         IngestionApiKeyRow.__table__.create(bind=sync_engine, checkfirst=True)
         TenantUsageRow.__table__.create(bind=sync_engine, checkfirst=True)
+        WebhookConnectorRow.__table__.create(bind=sync_engine, checkfirst=True)
+        AuditChainBlockRow.__table__.create(bind=sync_engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
@@ -707,6 +711,25 @@ async def register_enterprise_webhook(
     }
     with _SIEM_LOG_LOCK:
         _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                WebhookConnectorRow(
+                    webhook_id=webhook_id,
+                    tenant_id=tenant_id,
+                    name=record["name"],
+                    provider=record["provider"],
+                    url=record["url"],
+                    secret_digest=secret_digest,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return {
         "tenant_id": tenant_id,
         "webhook_id": webhook_id,
@@ -721,17 +744,43 @@ async def register_enterprise_webhook(
 @router.get("/integrations/webhooks")
 async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        items = [
-            {
-                "webhook_id": w["webhook_id"],
-                "name": w["name"],
-                "provider": w["provider"],
-                "url": w["url"],
-                "created_at": w["created_at"],
-            }
-            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-        ]
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(WebhookConnectorRow)
+                .filter(WebhookConnectorRow.tenant_id == tenant_id)
+                .order_by(WebhookConnectorRow.id.asc())
+                .all()
+            )
+            items = [
+                {
+                    "webhook_id": r.webhook_id,
+                    "name": r.name,
+                    "provider": r.provider,
+                    "url": r.url,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = [
+                {
+                    "webhook_id": w["webhook_id"],
+                    "name": w["name"],
+                    "provider": w["provider"],
+                    "url": w["url"],
+                    "created_at": w["created_at"],
+                }
+                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+            ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
@@ -741,8 +790,30 @@ async def delete_enterprise_webhook(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    removed = False
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
     with _SIEM_LOG_LOCK:
-        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+        if _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None:
+            removed = True
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
@@ -760,8 +831,28 @@ async def anchor_tenant_audit_block(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     with _SIEM_LOG_LOCK:
         chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
-        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
-        index = len(chain) + 1
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                last_row = (
+                    db.query(AuditChainBlockRow)
+                    .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                    .order_by(AuditChainBlockRow.block_index.desc())
+                    .first()
+                )
+            finally:
+                db.close()
+        except Exception:
+            last_row = None
+
+        if last_row is not None:
+            prev_hash = last_row.block_hash
+            index = last_row.block_index + 1
+        else:
+            prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+            index = len(chain) + 1
+
         body = {
             "index": index,
             "tenant_id": tenant_id,
@@ -774,14 +865,64 @@ async def anchor_tenant_audit_block(
         block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
         block = {**body, "block_hash": block_hash}
         chain.append(block)
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                db.add(
+                    AuditChainBlockRow(
+                        tenant_id=tenant_id,
+                        block_index=index,
+                        artifact_id=block["artifact_id"],
+                        payload_sha256=block["payload_sha256"],
+                        category=block["category"],
+                        previous_hash=block["previous_hash"],
+                        block_hash=block_hash,
+                        timestamp=block["timestamp"],
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
     return block
 
 
 @router.get("/blockchain/chain")
 async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    chain: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(AuditChainBlockRow)
+                .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                .order_by(AuditChainBlockRow.block_index.asc())
+                .all()
+            )
+            chain = [
+                {
+                    "index": r.block_index,
+                    "tenant_id": r.tenant_id,
+                    "artifact_id": r.artifact_id,
+                    "payload_sha256": r.payload_sha256,
+                    "category": r.category,
+                    "previous_hash": r.previous_hash,
+                    "timestamp": r.timestamp,
+                    "block_hash": r.block_hash,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        chain = []
+    if not chain:
+        with _SIEM_LOG_LOCK:
+            chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
     valid = True
     for i, blk in enumerate(chain):
         expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
@@ -1398,6 +1539,25 @@ async def register_enterprise_webhook(
     }
     with _SIEM_LOG_LOCK:
         _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                WebhookConnectorRow(
+                    webhook_id=webhook_id,
+                    tenant_id=tenant_id,
+                    name=record["name"],
+                    provider=record["provider"],
+                    url=record["url"],
+                    secret_digest=secret_digest,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return {
         "tenant_id": tenant_id,
         "webhook_id": webhook_id,
@@ -1412,17 +1572,43 @@ async def register_enterprise_webhook(
 @router.get("/integrations/webhooks")
 async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        items = [
-            {
-                "webhook_id": w["webhook_id"],
-                "name": w["name"],
-                "provider": w["provider"],
-                "url": w["url"],
-                "created_at": w["created_at"],
-            }
-            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-        ]
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(WebhookConnectorRow)
+                .filter(WebhookConnectorRow.tenant_id == tenant_id)
+                .order_by(WebhookConnectorRow.id.asc())
+                .all()
+            )
+            items = [
+                {
+                    "webhook_id": r.webhook_id,
+                    "name": r.name,
+                    "provider": r.provider,
+                    "url": r.url,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = [
+                {
+                    "webhook_id": w["webhook_id"],
+                    "name": w["name"],
+                    "provider": w["provider"],
+                    "url": w["url"],
+                    "created_at": w["created_at"],
+                }
+                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+            ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
@@ -1432,8 +1618,30 @@ async def delete_enterprise_webhook(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    removed = False
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
     with _SIEM_LOG_LOCK:
-        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+        if _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None:
+            removed = True
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
@@ -1451,8 +1659,28 @@ async def anchor_tenant_audit_block(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     with _SIEM_LOG_LOCK:
         chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
-        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
-        index = len(chain) + 1
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                last_row = (
+                    db.query(AuditChainBlockRow)
+                    .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                    .order_by(AuditChainBlockRow.block_index.desc())
+                    .first()
+                )
+            finally:
+                db.close()
+        except Exception:
+            last_row = None
+
+        if last_row is not None:
+            prev_hash = last_row.block_hash
+            index = last_row.block_index + 1
+        else:
+            prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+            index = len(chain) + 1
+
         body = {
             "index": index,
             "tenant_id": tenant_id,
@@ -1465,14 +1693,64 @@ async def anchor_tenant_audit_block(
         block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
         block = {**body, "block_hash": block_hash}
         chain.append(block)
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                db.add(
+                    AuditChainBlockRow(
+                        tenant_id=tenant_id,
+                        block_index=index,
+                        artifact_id=block["artifact_id"],
+                        payload_sha256=block["payload_sha256"],
+                        category=block["category"],
+                        previous_hash=block["previous_hash"],
+                        block_hash=block_hash,
+                        timestamp=block["timestamp"],
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
     return block
 
 
 @router.get("/blockchain/chain")
 async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    chain: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(AuditChainBlockRow)
+                .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                .order_by(AuditChainBlockRow.block_index.asc())
+                .all()
+            )
+            chain = [
+                {
+                    "index": r.block_index,
+                    "tenant_id": r.tenant_id,
+                    "artifact_id": r.artifact_id,
+                    "payload_sha256": r.payload_sha256,
+                    "category": r.category,
+                    "previous_hash": r.previous_hash,
+                    "timestamp": r.timestamp,
+                    "block_hash": r.block_hash,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        chain = []
+    if not chain:
+        with _SIEM_LOG_LOCK:
+            chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
     valid = True
     for i, blk in enumerate(chain):
         expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
@@ -1966,6 +2244,25 @@ async def register_enterprise_webhook(
     }
     with _SIEM_LOG_LOCK:
         _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                WebhookConnectorRow(
+                    webhook_id=webhook_id,
+                    tenant_id=tenant_id,
+                    name=record["name"],
+                    provider=record["provider"],
+                    url=record["url"],
+                    secret_digest=secret_digest,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
     return {
         "tenant_id": tenant_id,
         "webhook_id": webhook_id,
@@ -1980,17 +2277,43 @@ async def register_enterprise_webhook(
 @router.get("/integrations/webhooks")
 async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        items = [
-            {
-                "webhook_id": w["webhook_id"],
-                "name": w["name"],
-                "provider": w["provider"],
-                "url": w["url"],
-                "created_at": w["created_at"],
-            }
-            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-        ]
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(WebhookConnectorRow)
+                .filter(WebhookConnectorRow.tenant_id == tenant_id)
+                .order_by(WebhookConnectorRow.id.asc())
+                .all()
+            )
+            items = [
+                {
+                    "webhook_id": r.webhook_id,
+                    "name": r.name,
+                    "provider": r.provider,
+                    "url": r.url,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = [
+                {
+                    "webhook_id": w["webhook_id"],
+                    "name": w["name"],
+                    "provider": w["provider"],
+                    "url": w["url"],
+                    "created_at": w["created_at"],
+                }
+                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+            ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
@@ -2000,8 +2323,30 @@ async def delete_enterprise_webhook(
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    removed = False
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
     with _SIEM_LOG_LOCK:
-        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+        if _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None:
+            removed = True
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
@@ -2019,8 +2364,28 @@ async def anchor_tenant_audit_block(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     with _SIEM_LOG_LOCK:
         chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
-        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
-        index = len(chain) + 1
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                last_row = (
+                    db.query(AuditChainBlockRow)
+                    .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                    .order_by(AuditChainBlockRow.block_index.desc())
+                    .first()
+                )
+            finally:
+                db.close()
+        except Exception:
+            last_row = None
+
+        if last_row is not None:
+            prev_hash = last_row.block_hash
+            index = last_row.block_index + 1
+        else:
+            prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+            index = len(chain) + 1
+
         body = {
             "index": index,
             "tenant_id": tenant_id,
@@ -2033,14 +2398,64 @@ async def anchor_tenant_audit_block(
         block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
         block = {**body, "block_hash": block_hash}
         chain.append(block)
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                db.add(
+                    AuditChainBlockRow(
+                        tenant_id=tenant_id,
+                        block_index=index,
+                        artifact_id=block["artifact_id"],
+                        payload_sha256=block["payload_sha256"],
+                        category=block["category"],
+                        previous_hash=block["previous_hash"],
+                        block_hash=block_hash,
+                        timestamp=block["timestamp"],
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
     return block
 
 
 @router.get("/blockchain/chain")
 async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
-    with _SIEM_LOG_LOCK:
-        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    chain: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(AuditChainBlockRow)
+                .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                .order_by(AuditChainBlockRow.block_index.asc())
+                .all()
+            )
+            chain = [
+                {
+                    "index": r.block_index,
+                    "tenant_id": r.tenant_id,
+                    "artifact_id": r.artifact_id,
+                    "payload_sha256": r.payload_sha256,
+                    "category": r.category,
+                    "previous_hash": r.previous_hash,
+                    "timestamp": r.timestamp,
+                    "block_hash": r.block_hash,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        chain = []
+    if not chain:
+        with _SIEM_LOG_LOCK:
+            chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
     valid = True
     for i, blk in enumerate(chain):
         expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
