@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import os
@@ -1213,6 +1213,137 @@ async def get_clickhouse_analytics_schema(current_user=Depends(_enterprise_read_
         "database": _CLICKHOUSE_SINK.database,
         "table": _CLICKHOUSE_SINK.table,
         "schema_sql": CLICKHOUSE_SCHEMA_SQL,
+    }
+
+
+class ExternalAnchorRequest(BaseModel):
+    webhook_url: str | None = None
+    signing_secret: str | None = None
+
+
+class RetentionPruneRequest(BaseModel):
+    retention_days: int = Field(default=90, ge=1, le=3650)
+
+
+@router.post("/blockchain/anchor/external")
+async def anchor_audit_chain_externally(
+    payload: ExternalAnchorRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Export and optionally deliver an HMAC-signed audit-chain tip receipt to an external notarization endpoint."""
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    target_url = (payload.webhook_url or os.environ.get("PHANTOMNET_AUDIT_ANCHOR_URL", "")).strip() or None
+    if target_url:
+        ok_url, reason = validate_outbound_webhook_url(target_url)
+        if not ok_url:
+            raise HTTPException(status_code=400, detail=f"Blocked external anchor URL: {reason}")
+
+    chain: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(AuditChainBlockRow)
+                .filter(AuditChainBlockRow.tenant_id == tenant_id)
+                .order_by(AuditChainBlockRow.block_index.asc())
+                .all()
+            )
+            chain = [
+                {
+                    "index": r.block_index,
+                    "block_hash": r.block_hash,
+                    "timestamp": r.timestamp,
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        chain = []
+    if not chain:
+        with _SIEM_LOG_LOCK:
+            chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+
+    tip = chain[-1] if chain else {"index": 0, "block_hash": "0" * 64, "timestamp": datetime.now(timezone.utc).isoformat()}
+    secret = payload.signing_secret or os.environ.get("PHANTOMNET_AUDIT_ANCHOR_SECRET", "phantomnet-external-anchor")
+    receipt = {
+        "tenant_id": tenant_id,
+        "chain_length": len(chain),
+        "tip_index": tip.get("index", 0),
+        "tip_block_hash": tip.get("block_hash", "0" * 64),
+        "anchored_at": datetime.now(timezone.utc).isoformat(),
+    }
+    receipt["receipt_hmac_sha256"] = hmac.new(
+        secret.encode("utf-8"),
+        json.dumps(receipt, sort_keys=True).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    delivery = None
+    if target_url:
+        delivery = deliver_signed_webhook(url=target_url, payload=receipt, signing_secret=secret)
+    return {
+        "tenant_id": tenant_id,
+        "externally_delivered": bool(delivery and delivery.get("delivered")),
+        "receipt": receipt,
+        "delivery": delivery,
+    }
+
+
+@router.post("/siem/retention/prune")
+async def prune_siem_retention(
+    payload: RetentionPruneRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Prune SIEM log events older than retention_days for the tenant and record an audit block."""
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=payload.retention_days)
+    deleted_db = 0
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            deleted_db = (
+                db.query(SiemLogRow)
+                .filter(SiemLogRow.tenant_id == tenant_id, SiemLogRow.timestamp < cutoff)
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        deleted_db = 0
+
+    deleted_mem = 0
+    with _SIEM_LOG_LOCK:
+        dq = _SIEM_LOG_STORE.get(tenant_id)
+        if dq:
+            kept = [ev for ev in dq if ev.timestamp >= cutoff]
+            deleted_mem = len(dq) - len(kept)
+            dq.clear()
+            dq.extend(kept)
+
+    total_deleted = max(int(deleted_db or 0), deleted_mem)
+    summary_sha = hashlib.sha256(
+        json.dumps({"tenant_id": tenant_id, "retention_days": payload.retention_days, "deleted": total_deleted}, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"retention-prune-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=summary_sha,
+        category="siem_retention_prune",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "retention_days": payload.retention_days,
+        "cutoff": cutoff.isoformat(),
+        "deleted_count": total_deleted,
+        "audit_block": audit_block,
     }
 
 

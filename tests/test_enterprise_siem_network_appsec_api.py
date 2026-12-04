@@ -1554,3 +1554,43 @@ def test_soar_playbooks_ssrf_guard_and_governed_execution():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_external_audit_anchoring_and_siem_retention_prune():
+    fake_user = SimpleNamespace(tenant_id="tenant-hardening-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            # SSRF guard blocks metadata IP for external anchor
+            bad_anchor = client.post(
+                "/api/enterprise/blockchain/anchor/external",
+                json={"webhook_url": "http://169.254.169.254/latest/meta-data/"},
+            )
+            assert bad_anchor.status_code == 400
+
+            # Receipt-only external anchor generates HMAC-signed tip receipt
+            good_anchor = client.post(
+                "/api/enterprise/blockchain/anchor/external",
+                json={"signing_secret": "ext-anchor-secret"},
+            )
+            assert good_anchor.status_code == 200
+            rdata = good_anchor.json()["data"]
+            assert len(rdata["receipt"]["receipt_hmac_sha256"]) == 64
+
+            # Retention prune executes and anchors audit block
+            prune = client.post(
+                "/api/enterprise/siem/retention/prune",
+                json={"retention_days": 90},
+            )
+            assert prune.status_code == 200
+            pdata = prune.json()["data"]
+            assert pdata["retention_days"] == 90
+            assert pdata["audit_block"]["category"] == "siem_retention_prune"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
