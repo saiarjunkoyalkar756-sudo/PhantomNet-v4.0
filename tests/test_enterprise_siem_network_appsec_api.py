@@ -1235,3 +1235,81 @@ def test_suricata_eve_json_ingestion_and_ja3_extraction():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_agent_key_rotation_hmac_signing_replay_and_batch_dedup():
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    fake_user = SimpleNamespace(tenant_id="tenant-phase2-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            k1 = client.post("/api/enterprise/metering/keys", json={"name": "agent-edge-01"})
+            assert k1.status_code == 201
+            old_id = k1.json()["data"]["key_id"]
+            old_tok = k1.json()["data"]["token"]
+
+            rot = client.post(f"/api/enterprise/metering/keys/{old_id}/rotate")
+            assert rot.status_code == 200
+            rdata = rot.json()["data"]
+            assert rdata["rotated_from"] == old_id
+            new_tok = rdata["token"]
+            assert new_tok != old_tok
+
+            body_obj = {"records": ["web-01 sshd[99]: Failed password for admin from 198.51.100.5"], "persist": True}
+            raw_body = json.dumps(body_obj).encode("utf-8")
+
+            # Old key is revoked
+            old_res = client.post(
+                "/api/enterprise/siem/ship",
+                headers={"X-Tenant-ID": "tenant-phase2-1", "X-PhantomNet-Ingest-Key": old_tok, "Content-Type": "application/json"},
+                content=raw_body,
+            )
+            assert old_res.status_code == 401
+
+            # Signed request with new key
+            ts = str(int(time.time()))
+            nonce = "nonce-phase2-0001"
+            key_digest = hashlib.sha256(new_tok.encode("utf-8")).hexdigest()
+            sig = hmac.new(key_digest.encode("utf-8"), f"{ts}.{nonce}.".encode("utf-8") + raw_body, hashlib.sha256).hexdigest()
+            signed_headers = {
+                "X-Tenant-ID": "tenant-phase2-1",
+                "X-PhantomNet-Ingest-Key": new_tok,
+                "X-PhantomNet-Timestamp": ts,
+                "X-PhantomNet-Nonce": nonce,
+                "X-PhantomNet-Signature": sig,
+                "X-PhantomNet-Batch-ID": "batch-phase2-001",
+                "Content-Type": "application/json",
+            }
+            ok_res = client.post("/api/enterprise/siem/ship", headers=signed_headers, content=raw_body)
+            assert ok_res.status_code == 200
+            assert ok_res.json()["data"]["ingested_count"] == 1
+
+            # Replay same nonce -> 401
+            replay_res = client.post("/api/enterprise/siem/ship", headers=signed_headers, content=raw_body)
+            assert replay_res.status_code == 401
+
+            # Stale timestamp -> 401
+            stale_headers = {**signed_headers, "X-PhantomNet-Timestamp": str(int(time.time()) - 900), "X-PhantomNet-Nonce": "nonce-phase2-0002"}
+            stale_res = client.post("/api/enterprise/siem/ship", headers=stale_headers, content=raw_body)
+            assert stale_res.status_code == 401
+
+            # Fresh nonce + same batch_id -> deduplicated
+            nonce2 = "nonce-phase2-0003"
+            sig2 = hmac.new(key_digest.encode("utf-8"), f"{ts}.{nonce2}.".encode("utf-8") + raw_body, hashlib.sha256).hexdigest()
+            dedup_headers = {**signed_headers, "X-PhantomNet-Nonce": nonce2, "X-PhantomNet-Signature": sig2}
+            dedup_res = client.post("/api/enterprise/siem/ship", headers=dedup_headers, content=raw_body)
+            assert dedup_res.status_code == 200
+            assert dedup_res.json()["data"]["deduplicated"] is True
+            assert dedup_res.json()["data"]["ingested_count"] == 0
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)

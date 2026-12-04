@@ -4,10 +4,14 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from dataclasses import asdict
 from datetime import datetime, timezone
+import hashlib
+import hmac
+import os
 from threading import Lock
+import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend_api.bas_engine.baseline_scenarios import BASELINE_SCENARIOS
@@ -79,6 +83,59 @@ _NETWORK_TRAFFIC_SNAPSHOTS: dict[str, deque[dict[str, Any]]] = defaultdict(lambd
 _SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
+_INGEST_REPLAY_CACHE: dict[str, float] = {}
+
+
+def _claim_ephemeral_token(namespace: str, token_key: str, ttl_seconds: int) -> bool:
+    """Return True if token_key was not yet seen within ttl_seconds; False if replayed."""
+    now = time.time()
+    full_key = f"{namespace}:{token_key}"
+    with _SIEM_LOG_LOCK:
+        if len(_INGEST_REPLAY_CACHE) > 10000:
+            expired = [k for k, exp in _INGEST_REPLAY_CACHE.items() if exp <= now]
+            for k in expired:
+                _INGEST_REPLAY_CACHE.pop(k, None)
+        exp = _INGEST_REPLAY_CACHE.get(full_key)
+        if exp is not None and exp > now:
+            return False
+        _INGEST_REPLAY_CACHE[full_key] = now + ttl_seconds
+        return True
+
+
+def _verify_ingest_hmac_and_replay(
+    *,
+    tenant_id: str,
+    key_id: str,
+    key_digest: str,
+    raw_body: bytes,
+    x_timestamp: str | None,
+    x_nonce: str | None,
+    x_signature: str | None,
+) -> None:
+    """Verify optional/required HMAC-SHA256 request signature, timestamp window, and nonce."""
+    require_signed = os.environ.get("PHANTOMNET_REQUIRE_SIGNED_INGEST", "false").lower() == "true"
+    any_signed_header = any(v is not None for v in (x_timestamp, x_nonce, x_signature))
+    if not require_signed and not any_signed_header:
+        return
+    if not (x_timestamp and x_nonce and x_signature):
+        raise HTTPException(
+            status_code=401,
+            detail="Signed ingestion requires X-PhantomNet-Timestamp, X-PhantomNet-Nonce, and X-PhantomNet-Signature",
+        )
+    try:
+        ts_val = float(x_timestamp.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid X-PhantomNet-Timestamp") from exc
+    if abs(time.time() - ts_val) > 300:
+        raise HTTPException(status_code=401, detail="Ingestion timestamp outside 300s replay window")
+    nonce_val = x_nonce.strip()
+    if len(nonce_val) < 8 or not _claim_ephemeral_token(f"nonce:{tenant_id}:{key_id}", nonce_val, 600):
+        raise HTTPException(status_code=401, detail="Ingestion nonce replay detected")
+    signing_msg = f"{x_timestamp.strip()}.{nonce_val}.".encode("utf-8") + raw_body
+    expected_sig = hmac.new(key_digest.encode("utf-8"), signing_msg, hashlib.sha256).hexdigest()
+    provided_sig = x_signature.strip().removeprefix("sha256=")
+    if not hmac.compare_digest(expected_sig, provided_sig):
+        raise HTTPException(status_code=401, detail="Invalid ingestion HMAC signature")
 
 
 def _ensure_siem_tables() -> None:
@@ -2438,6 +2495,81 @@ async def revoke_ingestion_key(
     return {"tenant_id": tenant_id, "revoked": key_id}
 
 
+@router.post("/metering/keys/{key_id}/rotate")
+async def rotate_ingestion_key(
+    key_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Revoke an existing ingestion API key and issue a replacement under the same agent/key name."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    existing_name: str | None = None
+    for k in _TENANT_METERING.list_keys(tenant_id=tenant_id):
+        if k.key_id == key_id and not k.revoked:
+            existing_name = k.name
+            break
+    if existing_name is None:
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                row = (
+                    db.query(IngestionApiKeyRow)
+                    .filter(
+                        IngestionApiKeyRow.tenant_id == tenant_id,
+                        IngestionApiKeyRow.key_id == key_id,
+                        IngestionApiKeyRow.revoked.is_(False),
+                    )
+                    .first()
+                )
+                if row:
+                    existing_name = row.name
+                    row.revoked = True
+                    db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
+    if existing_name is None:
+        raise HTTPException(status_code=404, detail="Active ingestion API key not found")
+    _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id)
+    rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=existing_name)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(IngestionApiKeyRow)
+                .filter(IngestionApiKeyRow.tenant_id == tenant_id, IngestionApiKeyRow.key_id == key_id)
+                .first()
+            )
+            if row:
+                row.revoked = True
+            db.add(
+                IngestionApiKeyRow(
+                    key_id=rec.key_id,
+                    tenant_id=tenant_id,
+                    name=rec.name,
+                    key_prefix=rec.key_prefix,
+                    key_digest=rec.key_digest,
+                    revoked=False,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return {
+        "tenant_id": tenant_id,
+        "rotated_from": key_id,
+        "key_id": rec.key_id,
+        "name": rec.name,
+        "key_prefix": rec.key_prefix,
+        "created_at": rec.created_at,
+        "token": raw_token,
+    }
+
+
 @router.get("/metering/usage")
 async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
@@ -2462,11 +2594,16 @@ async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth))
 
 @router.post("/siem/ship")
 async def ship_siem_logs_with_ingest_key(
+    request: Request,
     payload: SiemEvaluateRequest,
     x_tenant_id: str = Header(..., alias="X-Tenant-ID"),
     x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
+    x_timestamp: str | None = Header(default=None, alias="X-PhantomNet-Timestamp"),
+    x_nonce: str | None = Header(default=None, alias="X-PhantomNet-Nonce"),
+    x_signature: str | None = Header(default=None, alias="X-PhantomNet-Signature"),
+    x_batch_id: str | None = Header(default=None, alias="X-PhantomNet-Batch-ID"),
 ):
-    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
+    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key + optional HMAC signing & dedup."""
     tid = x_tenant_id.strip()
     verified = _TENANT_METERING.verify_key(tenant_id=tid, raw_token=x_ingest_key.strip())
     if not verified:
@@ -2501,7 +2638,29 @@ async def ship_siem_logs_with_ingest_key(
     if not verified:
         raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
 
+    raw_body = await request.body()
+    _verify_ingest_hmac_and_replay(
+        tenant_id=verified.tenant_id,
+        key_id=verified.key_id,
+        key_digest=verified.key_digest,
+        raw_body=raw_body,
+        x_timestamp=x_timestamp,
+        x_nonce=x_nonce,
+        x_signature=x_signature,
+    )
+
     tenant_id = verified.tenant_id
+    if x_batch_id and not _claim_ephemeral_token(f"batch:{tenant_id}", x_batch_id.strip(), 3600):
+        return {
+            "tenant_id": tenant_id,
+            "shipper_key_id": verified.key_id,
+            "batch_id": x_batch_id.strip(),
+            "deduplicated": True,
+            "ingested_count": 0,
+            "detection_count": 0,
+            "webhook_dispatched_count": 0,
+            "detections": [],
+        }
     events = [
         normalize_log_record(tenant_id=tenant_id, raw=rec, source_format=payload.source_format)
         for rec in payload.records
@@ -3805,6 +3964,81 @@ async def revoke_ingestion_key(
     return {"tenant_id": tenant_id, "revoked": key_id}
 
 
+@router.post("/metering/keys/{key_id}/rotate")
+async def rotate_ingestion_key(
+    key_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Revoke an existing ingestion API key and issue a replacement under the same agent/key name."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    existing_name: str | None = None
+    for k in _TENANT_METERING.list_keys(tenant_id=tenant_id):
+        if k.key_id == key_id and not k.revoked:
+            existing_name = k.name
+            break
+    if existing_name is None:
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                row = (
+                    db.query(IngestionApiKeyRow)
+                    .filter(
+                        IngestionApiKeyRow.tenant_id == tenant_id,
+                        IngestionApiKeyRow.key_id == key_id,
+                        IngestionApiKeyRow.revoked.is_(False),
+                    )
+                    .first()
+                )
+                if row:
+                    existing_name = row.name
+                    row.revoked = True
+                    db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
+    if existing_name is None:
+        raise HTTPException(status_code=404, detail="Active ingestion API key not found")
+    _TENANT_METERING.revoke_key(tenant_id=tenant_id, key_id=key_id)
+    rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=existing_name)
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(IngestionApiKeyRow)
+                .filter(IngestionApiKeyRow.tenant_id == tenant_id, IngestionApiKeyRow.key_id == key_id)
+                .first()
+            )
+            if row:
+                row.revoked = True
+            db.add(
+                IngestionApiKeyRow(
+                    key_id=rec.key_id,
+                    tenant_id=tenant_id,
+                    name=rec.name,
+                    key_prefix=rec.key_prefix,
+                    key_digest=rec.key_digest,
+                    revoked=False,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return {
+        "tenant_id": tenant_id,
+        "rotated_from": key_id,
+        "key_id": rec.key_id,
+        "name": rec.name,
+        "key_prefix": rec.key_prefix,
+        "created_at": rec.created_at,
+        "token": raw_token,
+    }
+
+
 @router.get("/metering/usage")
 async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
@@ -3829,11 +4063,16 @@ async def get_tenant_metering_usage(current_user=Depends(_enterprise_read_auth))
 
 @router.post("/siem/ship")
 async def ship_siem_logs_with_ingest_key(
+    request: Request,
     payload: SiemEvaluateRequest,
     x_tenant_id: str = Header(..., alias="X-Tenant-ID"),
     x_ingest_key: str = Header(..., alias="X-PhantomNet-Ingest-Key"),
+    x_timestamp: str | None = Header(default=None, alias="X-PhantomNet-Timestamp"),
+    x_nonce: str | None = Header(default=None, alias="X-PhantomNet-Nonce"),
+    x_signature: str | None = Header(default=None, alias="X-PhantomNet-Signature"),
+    x_batch_id: str | None = Header(default=None, alias="X-PhantomNet-Batch-ID"),
 ):
-    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key."""
+    """External log-shipper endpoint authenticated via SHA-256-hashed ingestion API key + optional HMAC signing & dedup."""
     tid = x_tenant_id.strip()
     verified = _TENANT_METERING.verify_key(tenant_id=tid, raw_token=x_ingest_key.strip())
     if not verified:
@@ -3868,7 +4107,29 @@ async def ship_siem_logs_with_ingest_key(
     if not verified:
         raise HTTPException(status_code=401, detail="Invalid or revoked ingestion API key")
 
+    raw_body = await request.body()
+    _verify_ingest_hmac_and_replay(
+        tenant_id=verified.tenant_id,
+        key_id=verified.key_id,
+        key_digest=verified.key_digest,
+        raw_body=raw_body,
+        x_timestamp=x_timestamp,
+        x_nonce=x_nonce,
+        x_signature=x_signature,
+    )
+
     tenant_id = verified.tenant_id
+    if x_batch_id and not _claim_ephemeral_token(f"batch:{tenant_id}", x_batch_id.strip(), 3600):
+        return {
+            "tenant_id": tenant_id,
+            "shipper_key_id": verified.key_id,
+            "batch_id": x_batch_id.strip(),
+            "deduplicated": True,
+            "ingested_count": 0,
+            "detection_count": 0,
+            "webhook_dispatched_count": 0,
+            "detections": [],
+        }
     events = [
         normalize_log_record(tenant_id=tenant_id, raw=rec, source_format=payload.source_format)
         for rec in payload.records

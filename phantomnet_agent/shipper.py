@@ -1,12 +1,15 @@
 """Lightweight standard-library host telemetry & SIEM log shipper for PhantomNet-v4.0."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import platform
 import socket
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 
@@ -132,6 +135,81 @@ def post_json(url: str, payload: dict[str, object], headers: dict[str, str]) -> 
         return resp.status, resp.read().decode("utf-8", errors="replace")
 
 
+def build_signed_headers(
+    *,
+    tenant_id: str,
+    ingest_key: str,
+    payload: dict[str, object],
+    batch_id: str | None = None,
+) -> tuple[dict[str, str], str]:
+    """Build authenticated, HMAC-SHA256-signed, replay-protected shipper headers."""
+    bid = batch_id or uuid.uuid4().hex
+    ts = str(int(time.time()))
+    nonce = uuid.uuid4().hex
+    body_bytes = json.dumps(payload).encode("utf-8")
+    key_digest = hashlib.sha256(ingest_key.encode("utf-8")).hexdigest()
+    signing_msg = f"{ts}.{nonce}.".encode("utf-8") + body_bytes
+    sig = hmac.new(key_digest.encode("utf-8"), signing_msg, hashlib.sha256).hexdigest()
+    headers = {
+        "X-Tenant-ID": tenant_id,
+        "X-PhantomNet-Ingest-Key": ingest_key,
+        "X-PhantomNet-Timestamp": ts,
+        "X-PhantomNet-Nonce": nonce,
+        "X-PhantomNet-Signature": sig,
+        "X-PhantomNet-Batch-ID": bid,
+    }
+    return headers, bid
+
+
+def _append_dlq(dlq_path: str, batch_id: str, payload: dict[str, object]) -> None:
+    p = Path(dlq_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"batch_id": batch_id, "payload": payload}) + "\n")
+
+
+def _drain_dlq(
+    *,
+    url: str,
+    tenant_id: str,
+    ingest_key: str,
+    dlq_path: str,
+    max_items: int = 10,
+) -> int:
+    p = Path(dlq_path)
+    if not p.exists():
+        return 0
+    lines = [ln for ln in p.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    if not lines:
+        return 0
+    replayed = 0
+    remaining: list[str] = []
+    for idx, ln in enumerate(lines):
+        if replayed >= max_items:
+            remaining.extend(lines[idx:])
+            break
+        try:
+            entry = json.loads(ln)
+            bid = str(entry["batch_id"])
+            payload = dict(entry["payload"])
+            headers, _ = build_signed_headers(
+                tenant_id=tenant_id,
+                ingest_key=ingest_key,
+                payload=payload,
+                batch_id=bid,
+            )
+            post_json(url, payload, headers)
+            replayed += 1
+        except Exception:
+            remaining.extend(lines[idx:])
+            break
+    if remaining:
+        p.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+    else:
+        p.unlink(missing_ok=True)
+    return replayed
+
+
 def run_shipper_cycle(
     *,
     gateway_url: str,
@@ -139,18 +217,57 @@ def run_shipper_cycle(
     ingest_key: str,
     log_path: str = "/var/log/auth.log",
     eve_log_path: str | None = "/var/log/suricata/eve.json",
+    dlq_path: str | None = None,
+    max_retries: int = 3,
+    retry_delay: float = 0.5,
 ) -> dict[str, object]:
+    url = f"{gateway_url.rstrip('/')}/api/enterprise/siem/ship"
+    dlq_replayed = 0
+    if dlq_path:
+        dlq_replayed = _drain_dlq(url=url, tenant_id=tenant_id, ingest_key=ingest_key, dlq_path=dlq_path)
+
     meta = collect_host_metadata()
     lines = read_recent_log_lines(log_path)
     eve_lines = read_recent_log_lines(eve_log_path) if eve_log_path else []
     heartbeat_event = json.dumps({"event_type": "agent_heartbeat", "severity": "info", **meta})
     records = [heartbeat_event] + lines + eve_lines
-    status, body = post_json(
-        f"{gateway_url.rstrip('/')}/api/enterprise/siem/ship",
-        {"records": records, "persist": True},
-        {"X-Tenant-ID": tenant_id, "X-PhantomNet-Ingest-Key": ingest_key},
-    )
-    return {"status": status, "shipped_count": len(records), "response": body}
+    payload: dict[str, object] = {"records": records, "persist": True}
+    batch_id = uuid.uuid4().hex
+
+    last_exc: Exception | None = None
+    for attempt in range(max(1, max_retries)):
+        headers, _ = build_signed_headers(
+            tenant_id=tenant_id,
+            ingest_key=ingest_key,
+            payload=payload,
+            batch_id=batch_id,
+        )
+        try:
+            status, body = post_json(url, payload, headers)
+            return {
+                "status": status,
+                "shipped_count": len(records),
+                "batch_id": batch_id,
+                "dlq_replayed": dlq_replayed,
+                "response": body,
+            }
+        except Exception as exc:
+            last_exc = exc
+            if attempt + 1 < max_retries and retry_delay > 0:
+                time.sleep(retry_delay * (2**attempt))
+
+    if dlq_path:
+        _append_dlq(dlq_path, batch_id, payload)
+        return {
+            "status": 0,
+            "shipped_count": 0,
+            "batch_id": batch_id,
+            "dlq_queued": True,
+            "dlq_replayed": dlq_replayed,
+            "error": str(last_exc),
+        }
+    assert last_exc is not None
+    raise last_exc
 
 
 def main() -> None:
@@ -159,6 +276,7 @@ def main() -> None:
     ingest_key = os.environ["PHANTOMNET_INGEST_KEY"]
     log_path = os.environ.get("PHANTOMNET_LOG_PATH", "/var/log/auth.log")
     eve_log_path = os.environ.get("PHANTOMNET_EVE_LOG_PATH", "/var/log/suricata/eve.json")
+    dlq_path = os.environ.get("PHANTOMNET_DLQ_PATH", "/var/spool/phantomnet/dlq.jsonl")
     interval = int(os.environ.get("PHANTOMNET_SHIP_INTERVAL", "60"))
     once = os.environ.get("PHANTOMNET_RUN_ONCE", "false").lower() == "true"
 
@@ -170,6 +288,7 @@ def main() -> None:
                 ingest_key=ingest_key,
                 log_path=log_path,
                 eve_log_path=eve_log_path,
+                dlq_path=dlq_path,
             )
             print(json.dumps(res), flush=True)
         except Exception as exc:
