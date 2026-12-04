@@ -41,6 +41,7 @@ from backend_api.shared.database import (
     AgentInventoryRow,
     AuditChainBlockRow,
     IngestionApiKeyRow,
+    RemediationActionRow,
     SegmentationPolicyRow,
     SessionLocal,
     SiemLogRow,
@@ -70,6 +71,7 @@ _AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _WEBHOOK_CONNECTORS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _AUDIT_CHAIN_BLOCKS: dict[str, list[dict[str, Any]]] = defaultdict(list)
 _SEGMENTATION_POLICIES: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+_REMEDIATION_ACTIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
@@ -85,6 +87,7 @@ def _ensure_siem_tables() -> None:
         WebhookConnectorRow.__table__.create(bind=sync_engine, checkfirst=True)
         AuditChainBlockRow.__table__.create(bind=sync_engine, checkfirst=True)
         SegmentationPolicyRow.__table__.create(bind=sync_engine, checkfirst=True)
+        RemediationActionRow.__table__.create(bind=sync_engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
@@ -462,6 +465,12 @@ class BasSimulateRequest(BaseModel):
     scenario_id: str = Field(min_length=3, max_length=64)
     target_scope: str = Field(default="lab-endpoint-01", min_length=3, max_length=120)
     authorized: bool = False
+
+
+class RemediationProposeRequest(BaseModel):
+    agent_id: str = Field(min_length=2, max_length=120)
+    action_type: str = "flush_dns_cache"  # restart_shipper | rotate_ingest_key | quarantine_host | flush_dns_cache
+    reason: str = Field(min_length=5, max_length=500)
 
 
 def _load_tenant_segmentation_policies(tenant_id: str) -> list[dict[str, Any]]:
@@ -1315,6 +1324,202 @@ async def run_governed_bas_simulation(
         "network_findings": network_findings,
         "audit_block": audit_block,
     }
+
+
+_ALLOWED_REMEDIATION_TYPES = frozenset({"restart_shipper", "rotate_ingest_key", "quarantine_host", "flush_dns_cache"})
+
+
+def _load_remediation_actions(tenant_id: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(RemediationActionRow)
+                .filter(RemediationActionRow.tenant_id == tenant_id)
+                .order_by(RemediationActionRow.id.desc())
+                .limit(100)
+                .all()
+            )
+            items = [
+                {
+                    "action_id": r.action_id,
+                    "tenant_id": r.tenant_id,
+                    "agent_id": r.agent_id,
+                    "action_type": r.action_type,
+                    "reason": r.reason,
+                    "status": r.status,
+                    "requested_by": r.requested_by,
+                    "approved_by": r.approved_by,
+                    "audit_block_hash": r.audit_block_hash,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = list(_REMEDIATION_ACTIONS.get(tenant_id, {}).values())
+    return items
+
+
+@router.get("/remediation/actions")
+async def list_remediation_actions(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "actions": _load_remediation_actions(tenant_id)}
+
+
+@router.post("/remediation/actions", status_code=201)
+async def propose_remediation_action(
+    payload: RemediationProposeRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    action_type = payload.action_type.strip().lower()
+    if action_type not in _ALLOWED_REMEDIATION_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unsupported remediation action_type: {action_type}")
+
+    action_id = f"rem-{secrets.token_hex(6)}"
+    requested_by = str(getattr(current_user, "username", None) or "operator")
+    record = {
+        "action_id": action_id,
+        "tenant_id": tenant_id,
+        "agent_id": payload.agent_id.strip(),
+        "action_type": action_type,
+        "reason": payload.reason.strip(),
+        "status": "pending_approval",
+        "requested_by": requested_by,
+        "approved_by": None,
+        "audit_block_hash": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                RemediationActionRow(
+                    action_id=action_id,
+                    tenant_id=tenant_id,
+                    agent_id=record["agent_id"],
+                    action_type=action_type,
+                    reason=record["reason"],
+                    status="pending_approval",
+                    requested_by=requested_by,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = record
+    return {"tenant_id": tenant_id, "action": record}
+
+
+def _transition_remediation_action(
+    *,
+    tenant_id: str,
+    action_id: str,
+    target_status: str,
+    operator: str,
+    category: str,
+) -> dict[str, Any]:
+    import hashlib
+    import json
+
+    found: dict[str, Any] | None = None
+    for item in _load_remediation_actions(tenant_id):
+        if item["action_id"] == action_id:
+            found = dict(item)
+            break
+    if found is None:
+        raise HTTPException(status_code=404, detail="Remediation action not found")
+
+    if target_status == "executed" and found["status"] != "pending_approval":
+        raise HTTPException(status_code=409, detail=f"Action cannot be approved from status '{found['status']}'")
+    if target_status == "rolled_back" and found["status"] != "executed":
+        raise HTTPException(status_code=409, detail=f"Action cannot be rolled back from status '{found['status']}'")
+
+    digest_payload = json.dumps(
+        {"action_id": action_id, "agent_id": found["agent_id"], "action_type": found["action_type"], "status": target_status, "operator": operator},
+        sort_keys=True,
+    ).encode("utf-8")
+    blk = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=action_id,
+        payload_sha256=hashlib.sha256(digest_payload).hexdigest(),
+        category=category,
+    )
+    found["status"] = target_status
+    found["approved_by"] = operator
+    found["audit_block_hash"] = blk["block_hash"]
+
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(RemediationActionRow)
+                .filter(
+                    RemediationActionRow.tenant_id == tenant_id,
+                    RemediationActionRow.action_id == action_id,
+                )
+                .first()
+            )
+            if row is not None:
+                row.status = target_status
+                row.approved_by = operator
+                row.audit_block_hash = blk["block_hash"]
+                db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = found
+    return found
+
+
+@router.post("/remediation/actions/{action_id}/approve")
+async def approve_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="executed",
+        operator=operator,
+        category="endpoint_remediation",
+    )
+    return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/remediation/actions/{action_id}/rollback")
+async def rollback_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="rolled_back",
+        operator=operator,
+        category="remediation_rollback",
+    )
+    return {"tenant_id": tenant_id, "action": action}
 
 
 @router.get("/siem/logs")
@@ -2368,6 +2573,202 @@ async def run_governed_bas_simulation(
     }
 
 
+_ALLOWED_REMEDIATION_TYPES = frozenset({"restart_shipper", "rotate_ingest_key", "quarantine_host", "flush_dns_cache"})
+
+
+def _load_remediation_actions(tenant_id: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(RemediationActionRow)
+                .filter(RemediationActionRow.tenant_id == tenant_id)
+                .order_by(RemediationActionRow.id.desc())
+                .limit(100)
+                .all()
+            )
+            items = [
+                {
+                    "action_id": r.action_id,
+                    "tenant_id": r.tenant_id,
+                    "agent_id": r.agent_id,
+                    "action_type": r.action_type,
+                    "reason": r.reason,
+                    "status": r.status,
+                    "requested_by": r.requested_by,
+                    "approved_by": r.approved_by,
+                    "audit_block_hash": r.audit_block_hash,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = list(_REMEDIATION_ACTIONS.get(tenant_id, {}).values())
+    return items
+
+
+@router.get("/remediation/actions")
+async def list_remediation_actions(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "actions": _load_remediation_actions(tenant_id)}
+
+
+@router.post("/remediation/actions", status_code=201)
+async def propose_remediation_action(
+    payload: RemediationProposeRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    action_type = payload.action_type.strip().lower()
+    if action_type not in _ALLOWED_REMEDIATION_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unsupported remediation action_type: {action_type}")
+
+    action_id = f"rem-{secrets.token_hex(6)}"
+    requested_by = str(getattr(current_user, "username", None) or "operator")
+    record = {
+        "action_id": action_id,
+        "tenant_id": tenant_id,
+        "agent_id": payload.agent_id.strip(),
+        "action_type": action_type,
+        "reason": payload.reason.strip(),
+        "status": "pending_approval",
+        "requested_by": requested_by,
+        "approved_by": None,
+        "audit_block_hash": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                RemediationActionRow(
+                    action_id=action_id,
+                    tenant_id=tenant_id,
+                    agent_id=record["agent_id"],
+                    action_type=action_type,
+                    reason=record["reason"],
+                    status="pending_approval",
+                    requested_by=requested_by,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = record
+    return {"tenant_id": tenant_id, "action": record}
+
+
+def _transition_remediation_action(
+    *,
+    tenant_id: str,
+    action_id: str,
+    target_status: str,
+    operator: str,
+    category: str,
+) -> dict[str, Any]:
+    import hashlib
+    import json
+
+    found: dict[str, Any] | None = None
+    for item in _load_remediation_actions(tenant_id):
+        if item["action_id"] == action_id:
+            found = dict(item)
+            break
+    if found is None:
+        raise HTTPException(status_code=404, detail="Remediation action not found")
+
+    if target_status == "executed" and found["status"] != "pending_approval":
+        raise HTTPException(status_code=409, detail=f"Action cannot be approved from status '{found['status']}'")
+    if target_status == "rolled_back" and found["status"] != "executed":
+        raise HTTPException(status_code=409, detail=f"Action cannot be rolled back from status '{found['status']}'")
+
+    digest_payload = json.dumps(
+        {"action_id": action_id, "agent_id": found["agent_id"], "action_type": found["action_type"], "status": target_status, "operator": operator},
+        sort_keys=True,
+    ).encode("utf-8")
+    blk = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=action_id,
+        payload_sha256=hashlib.sha256(digest_payload).hexdigest(),
+        category=category,
+    )
+    found["status"] = target_status
+    found["approved_by"] = operator
+    found["audit_block_hash"] = blk["block_hash"]
+
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(RemediationActionRow)
+                .filter(
+                    RemediationActionRow.tenant_id == tenant_id,
+                    RemediationActionRow.action_id == action_id,
+                )
+                .first()
+            )
+            if row is not None:
+                row.status = target_status
+                row.approved_by = operator
+                row.audit_block_hash = blk["block_hash"]
+                db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = found
+    return found
+
+
+@router.post("/remediation/actions/{action_id}/approve")
+async def approve_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="executed",
+        operator=operator,
+        category="endpoint_remediation",
+    )
+    return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/remediation/actions/{action_id}/rollback")
+async def rollback_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="rolled_back",
+        operator=operator,
+        category="remediation_rollback",
+    )
+    return {"tenant_id": tenant_id, "action": action}
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -3294,3 +3695,199 @@ async def run_governed_bas_simulation(
         "network_findings": network_findings,
         "audit_block": audit_block,
     }
+
+
+_ALLOWED_REMEDIATION_TYPES = frozenset({"restart_shipper", "rotate_ingest_key", "quarantine_host", "flush_dns_cache"})
+
+
+def _load_remediation_actions(tenant_id: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(RemediationActionRow)
+                .filter(RemediationActionRow.tenant_id == tenant_id)
+                .order_by(RemediationActionRow.id.desc())
+                .limit(100)
+                .all()
+            )
+            items = [
+                {
+                    "action_id": r.action_id,
+                    "tenant_id": r.tenant_id,
+                    "agent_id": r.agent_id,
+                    "action_type": r.action_type,
+                    "reason": r.reason,
+                    "status": r.status,
+                    "requested_by": r.requested_by,
+                    "approved_by": r.approved_by,
+                    "audit_block_hash": r.audit_block_hash,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = list(_REMEDIATION_ACTIONS.get(tenant_id, {}).values())
+    return items
+
+
+@router.get("/remediation/actions")
+async def list_remediation_actions(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "actions": _load_remediation_actions(tenant_id)}
+
+
+@router.post("/remediation/actions", status_code=201)
+async def propose_remediation_action(
+    payload: RemediationProposeRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    action_type = payload.action_type.strip().lower()
+    if action_type not in _ALLOWED_REMEDIATION_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unsupported remediation action_type: {action_type}")
+
+    action_id = f"rem-{secrets.token_hex(6)}"
+    requested_by = str(getattr(current_user, "username", None) or "operator")
+    record = {
+        "action_id": action_id,
+        "tenant_id": tenant_id,
+        "agent_id": payload.agent_id.strip(),
+        "action_type": action_type,
+        "reason": payload.reason.strip(),
+        "status": "pending_approval",
+        "requested_by": requested_by,
+        "approved_by": None,
+        "audit_block_hash": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                RemediationActionRow(
+                    action_id=action_id,
+                    tenant_id=tenant_id,
+                    agent_id=record["agent_id"],
+                    action_type=action_type,
+                    reason=record["reason"],
+                    status="pending_approval",
+                    requested_by=requested_by,
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = record
+    return {"tenant_id": tenant_id, "action": record}
+
+
+def _transition_remediation_action(
+    *,
+    tenant_id: str,
+    action_id: str,
+    target_status: str,
+    operator: str,
+    category: str,
+) -> dict[str, Any]:
+    import hashlib
+    import json
+
+    found: dict[str, Any] | None = None
+    for item in _load_remediation_actions(tenant_id):
+        if item["action_id"] == action_id:
+            found = dict(item)
+            break
+    if found is None:
+        raise HTTPException(status_code=404, detail="Remediation action not found")
+
+    if target_status == "executed" and found["status"] != "pending_approval":
+        raise HTTPException(status_code=409, detail=f"Action cannot be approved from status '{found['status']}'")
+    if target_status == "rolled_back" and found["status"] != "executed":
+        raise HTTPException(status_code=409, detail=f"Action cannot be rolled back from status '{found['status']}'")
+
+    digest_payload = json.dumps(
+        {"action_id": action_id, "agent_id": found["agent_id"], "action_type": found["action_type"], "status": target_status, "operator": operator},
+        sort_keys=True,
+    ).encode("utf-8")
+    blk = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=action_id,
+        payload_sha256=hashlib.sha256(digest_payload).hexdigest(),
+        category=category,
+    )
+    found["status"] = target_status
+    found["approved_by"] = operator
+    found["audit_block_hash"] = blk["block_hash"]
+
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(RemediationActionRow)
+                .filter(
+                    RemediationActionRow.tenant_id == tenant_id,
+                    RemediationActionRow.action_id == action_id,
+                )
+                .first()
+            )
+            if row is not None:
+                row.status = target_status
+                row.approved_by = operator
+                row.audit_block_hash = blk["block_hash"]
+                db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _REMEDIATION_ACTIONS[tenant_id][action_id] = found
+    return found
+
+
+@router.post("/remediation/actions/{action_id}/approve")
+async def approve_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="executed",
+        operator=operator,
+        category="endpoint_remediation",
+    )
+    return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/remediation/actions/{action_id}/rollback")
+async def rollback_remediation_action(
+    action_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action = _transition_remediation_action(
+        tenant_id=tenant_id,
+        action_id=action_id,
+        target_status="rolled_back",
+        operator=operator,
+        category="remediation_rollback",
+    )
+    return {"tenant_id": tenant_id, "action": action}

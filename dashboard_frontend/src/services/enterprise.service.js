@@ -216,3 +216,21 @@ export const runBasSimulation = async ({ scenarioId, targetScope, authorized }) 
       authorized,
     }),
   );
+
+export const fetchRemediationActions = async () =>
+  unwrap(await api.get('/enterprise/remediation/actions'));
+
+export const proposeRemediationAction = async ({ agentId, actionType, reason }) =>
+  unwrap(
+    await api.post('/enterprise/remediation/actions', {
+      agent_id: agentId,
+      action_type: actionType,
+      reason,
+    }),
+  );
+
+export const approveRemediationAction = async ({ actionId }) =>
+  unwrap(await api.post(`/enterprise/remediation/actions/${encodeURIComponent(actionId)}/approve`));
+
+export const rollbackRemediationAction = async ({ actionId }) =>
+  unwrap(await api.post(`/enterprise/remediation/actions/${encodeURIComponent(actionId)}/rollback`));

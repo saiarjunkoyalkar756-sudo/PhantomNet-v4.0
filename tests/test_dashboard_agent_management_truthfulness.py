@@ -118,8 +118,10 @@ def test_self_healing_console_does_not_retain_legacy_agent_polling_or_placeholde
     ):
         assert unsafe_component not in source
 
-    assert "Governed Response Integration Pending" in source
-    assert "human-approved for high-impact actions" in source
+    assert "proposeRemediationAction" in source
+    assert "approveRemediationAction" in source
+    assert "rollbackRemediationAction" in source
+    assert "Human-approved, rollback-capable" in source
 
 
 def test_sandbox_page_does_not_retain_retired_upload_or_analysis_result_controls():

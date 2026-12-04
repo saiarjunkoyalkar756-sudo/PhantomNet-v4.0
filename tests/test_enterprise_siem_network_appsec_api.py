@@ -353,6 +353,40 @@ def test_governed_bas_scenarios_and_safeguards():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_governed_endpoint_remediation_lifecycle():
+    fake_user = SimpleNamespace(tenant_id="tenant-rem-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            prop = client.post(
+                "/api/enterprise/remediation/actions",
+                json={
+                    "agent_id": "agent-lab-01",
+                    "action_type": "flush_dns_cache",
+                    "reason": "Suspicious DNS tunneling indicator on lab host",
+                },
+            )
+            assert prop.status_code == 201
+            action_id = prop.json()["data"]["action"]["action_id"]
+            assert prop.json()["data"]["action"]["status"] == "pending_approval"
+
+            app_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/approve")
+            assert app_resp.status_code == 200
+            assert app_resp.json()["data"]["action"]["status"] == "executed"
+            assert app_resp.json()["data"]["action"]["audit_block_hash"]
+
+            rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
+            assert rb_resp.status_code == 200
+            assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -421,6 +455,40 @@ def test_governed_bas_scenarios_and_safeguards():
             data = ok_sim.json()["data"]
             assert data["audit_block"]["category"] == "bas_validation"
             assert data["audit_block"]["index"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_governed_endpoint_remediation_lifecycle():
+    fake_user = SimpleNamespace(tenant_id="tenant-rem-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            prop = client.post(
+                "/api/enterprise/remediation/actions",
+                json={
+                    "agent_id": "agent-lab-01",
+                    "action_type": "flush_dns_cache",
+                    "reason": "Suspicious DNS tunneling indicator on lab host",
+                },
+            )
+            assert prop.status_code == 201
+            action_id = prop.json()["data"]["action"]["action_id"]
+            assert prop.json()["data"]["action"]["status"] == "pending_approval"
+
+            app_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/approve")
+            assert app_resp.status_code == 200
+            assert app_resp.json()["data"]["action"]["status"] == "executed"
+            assert app_resp.json()["data"]["action"]["audit_block_hash"]
+
+            rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
+            assert rb_resp.status_code == 200
+            assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
@@ -559,6 +627,40 @@ def test_governed_bas_scenarios_and_safeguards():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_governed_endpoint_remediation_lifecycle():
+    fake_user = SimpleNamespace(tenant_id="tenant-rem-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            prop = client.post(
+                "/api/enterprise/remediation/actions",
+                json={
+                    "agent_id": "agent-lab-01",
+                    "action_type": "flush_dns_cache",
+                    "reason": "Suspicious DNS tunneling indicator on lab host",
+                },
+            )
+            assert prop.status_code == 201
+            action_id = prop.json()["data"]["action"]["action_id"]
+            assert prop.json()["data"]["action"]["status"] == "pending_approval"
+
+            app_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/approve")
+            assert app_resp.status_code == 200
+            assert app_resp.json()["data"]["action"]["status"] == "executed"
+            assert app_resp.json()["data"]["action"]["audit_block_hash"]
+
+            rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
+            assert rb_resp.status_code == 200
+            assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -627,6 +729,40 @@ def test_governed_bas_scenarios_and_safeguards():
             data = ok_sim.json()["data"]
             assert data["audit_block"]["category"] == "bas_validation"
             assert data["audit_block"]["index"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_governed_endpoint_remediation_lifecycle():
+    fake_user = SimpleNamespace(tenant_id="tenant-rem-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            prop = client.post(
+                "/api/enterprise/remediation/actions",
+                json={
+                    "agent_id": "agent-lab-01",
+                    "action_type": "flush_dns_cache",
+                    "reason": "Suspicious DNS tunneling indicator on lab host",
+                },
+            )
+            assert prop.status_code == 201
+            action_id = prop.json()["data"]["action"]["action_id"]
+            assert prop.json()["data"]["action"]["status"] == "pending_approval"
+
+            app_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/approve")
+            assert app_resp.status_code == 200
+            assert app_resp.json()["data"]["action"]["status"] == "executed"
+            assert app_resp.json()["data"]["action"]["audit_block_hash"]
+
+            rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
+            assert rb_resp.status_code == 200
+            assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)

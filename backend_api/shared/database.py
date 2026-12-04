@@ -1335,3 +1335,21 @@ class SegmentationPolicyRow(Base):
     dst_zone = Column(String, nullable=False)
     allowed_ports_json = Column(String, nullable=False, default="[]")
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class RemediationActionRow(Base):
+    """Human-approved, rollback-capable endpoint remediation request with audit-chain linkage."""
+
+    __tablename__ = "remediation_actions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    action_id = Column(String, unique=True, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    agent_id = Column(String, nullable=False, index=True)
+    action_type = Column(String, nullable=False)
+    reason = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="pending_approval")
+    requested_by = Column(String, nullable=False, default="operator")
+    approved_by = Column(String, nullable=True)
+    audit_block_hash = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
