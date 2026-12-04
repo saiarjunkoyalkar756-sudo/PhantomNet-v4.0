@@ -102,6 +102,12 @@ def _ensure_siem_tables() -> None:
                 conn.execute(
                     text("ALTER TABLE agent_inventory ADD COLUMN IF NOT EXISTS listening_ports_json TEXT DEFAULT '[]'")
                 )
+                conn.execute(
+                    text("ALTER TABLE network_traffic_snapshots ALTER COLUMN rx_bytes TYPE BIGINT")
+                )
+                conn.execute(
+                    text("ALTER TABLE network_traffic_snapshots ALTER COLUMN tx_bytes TYPE BIGINT")
+                )
         except Exception:
             pass
         _SIEM_TABLE_READY = True

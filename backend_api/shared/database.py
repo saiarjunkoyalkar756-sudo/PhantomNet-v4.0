@@ -8,6 +8,7 @@ from typing import Dict, Any, AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base, relationship
 from sqlalchemy import (
+    BigInteger,
     Column,
     Integer,
     String,
@@ -1367,8 +1368,8 @@ class NetworkTrafficSnapshotRow(Base):
     hostname = Column(String, nullable=False)
     inbound_connections = Column(Integer, nullable=False, default=0)
     outbound_connections = Column(Integer, nullable=False, default=0)
-    rx_bytes = Column(Integer, nullable=False, default=0)
-    tx_bytes = Column(Integer, nullable=False, default=0)
+    rx_bytes = Column(BigInteger, nullable=False, default=0)
+    tx_bytes = Column(BigInteger, nullable=False, default=0)
     top_remote_ips_json = Column(String, nullable=False, default="[]")
     recorded_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
 
