@@ -234,3 +234,23 @@ export const approveRemediationAction = async ({ actionId }) =>
 
 export const rollbackRemediationAction = async ({ actionId }) =>
   unwrap(await api.post(`/enterprise/remediation/actions/${encodeURIComponent(actionId)}/rollback`));
+
+export const fetchDeceptionEvents = async (limit = 20) =>
+  unwrap(await api.get(`/enterprise/deception/events?limit=${limit}`));
+
+export const ingestDeceptionEvent = async ({
+  honeypotId,
+  honeypotType,
+  srcIp,
+  dstPort,
+  payload = '',
+}) =>
+  unwrap(
+    await api.post('/enterprise/deception/ingest', {
+      honeypot_id: honeypotId,
+      honeypot_type: honeypotType,
+      src_ip: srcIp,
+      dst_port: dstPort,
+      payload,
+    }),
+  );

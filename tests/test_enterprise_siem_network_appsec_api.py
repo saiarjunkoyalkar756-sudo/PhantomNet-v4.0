@@ -387,6 +387,38 @@ def test_governed_endpoint_remediation_lifecycle():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_deception_honeypot_ingest_and_audit_chain():
+    fake_user = SimpleNamespace(tenant_id="tenant-hp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            ing = client.post(
+                "/api/enterprise/deception/ingest",
+                json={
+                    "honeypot_id": "decoy-ssh-01",
+                    "honeypot_type": "ssh",
+                    "src_ip": "198.51.100.77",
+                    "dst_port": 22,
+                    "payload": "root login attempt",
+                },
+            )
+            assert ing.status_code == 201
+            data = ing.json()["data"]
+            assert data["event"]["source_ip"] == "198.51.100.77"
+            assert data["audit_block"]["category"] == "deception_canary"
+
+            ev_list = client.get("/api/enterprise/deception/events")
+            assert ev_list.status_code == 200
+            assert ev_list.json()["data"]["count"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -489,6 +521,38 @@ def test_governed_endpoint_remediation_lifecycle():
             rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
             assert rb_resp.status_code == 200
             assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_deception_honeypot_ingest_and_audit_chain():
+    fake_user = SimpleNamespace(tenant_id="tenant-hp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            ing = client.post(
+                "/api/enterprise/deception/ingest",
+                json={
+                    "honeypot_id": "decoy-ssh-01",
+                    "honeypot_type": "ssh",
+                    "src_ip": "198.51.100.77",
+                    "dst_port": 22,
+                    "payload": "root login attempt",
+                },
+            )
+            assert ing.status_code == 201
+            data = ing.json()["data"]
+            assert data["event"]["source_ip"] == "198.51.100.77"
+            assert data["audit_block"]["category"] == "deception_canary"
+
+            ev_list = client.get("/api/enterprise/deception/events")
+            assert ev_list.status_code == 200
+            assert ev_list.json()["data"]["count"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
@@ -661,6 +725,38 @@ def test_governed_endpoint_remediation_lifecycle():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_deception_honeypot_ingest_and_audit_chain():
+    fake_user = SimpleNamespace(tenant_id="tenant-hp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            ing = client.post(
+                "/api/enterprise/deception/ingest",
+                json={
+                    "honeypot_id": "decoy-ssh-01",
+                    "honeypot_type": "ssh",
+                    "src_ip": "198.51.100.77",
+                    "dst_port": 22,
+                    "payload": "root login attempt",
+                },
+            )
+            assert ing.status_code == 201
+            data = ing.json()["data"]
+            assert data["event"]["source_ip"] == "198.51.100.77"
+            assert data["audit_block"]["category"] == "deception_canary"
+
+            ev_list = client.get("/api/enterprise/deception/events")
+            assert ev_list.status_code == 200
+            assert ev_list.json()["data"]["count"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -763,6 +859,38 @@ def test_governed_endpoint_remediation_lifecycle():
             rb_resp = client.post(f"/api/enterprise/remediation/actions/{action_id}/rollback")
             assert rb_resp.status_code == 200
             assert rb_resp.json()["data"]["action"]["status"] == "rolled_back"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_deception_honeypot_ingest_and_audit_chain():
+    fake_user = SimpleNamespace(tenant_id="tenant-hp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            ing = client.post(
+                "/api/enterprise/deception/ingest",
+                json={
+                    "honeypot_id": "decoy-ssh-01",
+                    "honeypot_type": "ssh",
+                    "src_ip": "198.51.100.77",
+                    "dst_port": 22,
+                    "payload": "root login attempt",
+                },
+            )
+            assert ing.status_code == 201
+            data = ing.json()["data"]
+            assert data["event"]["source_ip"] == "198.51.100.77"
+            assert data["audit_block"]["category"] == "deception_canary"
+
+            ev_list = client.get("/api/enterprise/deception/events")
+            assert ev_list.status_code == 200
+            assert ev_list.json()["data"]["count"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)

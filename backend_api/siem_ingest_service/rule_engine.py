@@ -166,7 +166,7 @@ def normalize_log_record(
 
     return NormalizedSiemEvent(
         tenant_id=tenant_id,
-        source_format="json",
+        source_format=fmt,
         event_type=str(payload.get("event_type", "generic_json")),
         severity=str(payload.get("severity", "info")),
         timestamp=now,

@@ -16,6 +16,7 @@ from backend_api.attack_graph_engine.enterprise_path_analyzer import GraphEdge, 
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
 from backend_api.forensics_engine.custody_verifier import verify_forensic_artifact
+from backend_api.honeypot_service.event_normalizer import normalize_event as normalize_honeypot_event
 from backend_api.networking.telemetry_analyzer import (
     DnsQueryRecord,
     FlowRecord,
@@ -471,6 +472,17 @@ class RemediationProposeRequest(BaseModel):
     agent_id: str = Field(min_length=2, max_length=120)
     action_type: str = "flush_dns_cache"  # restart_shipper | rotate_ingest_key | quarantine_host | flush_dns_cache
     reason: str = Field(min_length=5, max_length=500)
+
+
+class DeceptionEventInput(BaseModel):
+    honeypot_id: str = Field(default="decoy-ssh-01", min_length=2, max_length=80)
+    honeypot_type: str = Field(default="ssh", min_length=2, max_length=40)
+    src_ip: str = Field(min_length=3, max_length=64)
+    dst_port: int = Field(default=22, ge=1, le=65535)
+    protocol: str = "TCP"
+    event_type: str = "honeypot_interaction"
+    payload: str = ""
+    session_id: str = ""
 
 
 def _load_tenant_segmentation_policies(tenant_id: str) -> list[dict[str, Any]]:
@@ -1505,6 +1517,75 @@ async def approve_remediation_action(
     return {"tenant_id": tenant_id, "action": action}
 
 
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -1520,6 +1601,75 @@ async def rollback_remediation_action(
         category="remediation_rollback",
     )
     return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
 
 
 @router.get("/siem/logs")
@@ -2752,6 +2902,75 @@ async def approve_remediation_action(
     return {"tenant_id": tenant_id, "action": action}
 
 
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -2767,6 +2986,75 @@ async def rollback_remediation_action(
         category="remediation_rollback",
     )
     return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
 
 
 @router.post("/agents/heartbeat")
@@ -3876,6 +4164,75 @@ async def approve_remediation_action(
     return {"tenant_id": tenant_id, "action": action}
 
 
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -3891,3 +4248,72 @@ async def rollback_remediation_action(
         category="remediation_rollback",
     )
     return {"tenant_id": tenant_id, "action": action}
+
+
+@router.post("/deception/ingest", status_code=201)
+async def ingest_deception_event(
+    payload: DeceptionEventInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Normalize a honeypot/canary interaction, persist telemetry, and anchor forensic digest."""
+    import hashlib
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    raw = {
+        "session_id": payload.session_id.strip() or f"hp-{secrets.token_hex(6)}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "honeypot_id": payload.honeypot_id.strip(),
+        "honeypot_type": payload.honeypot_type.strip().lower(),
+        "src_ip": payload.src_ip.strip(),
+        "dst_port": payload.dst_port,
+        "protocol": payload.protocol.strip().upper(),
+        "event_type": payload.event_type.strip(),
+        "payload": payload.payload,
+    }
+    normalized_hp = normalize_honeypot_event(raw)
+    siem_event = normalize_log_record(
+        raw={
+            "event_type": "honeypot_hit",
+            "severity": "high",
+            "src_ip": normalized_hp["source_ip"],
+            "dst_port": normalized_hp["destination_port"],
+            "honeypot_id": normalized_hp["honeypot_id"],
+            "honeypot_type": normalized_hp["metadata"]["honeypot_type"],
+            "message": f"Deception hit on {normalized_hp['honeypot_id']} ({normalized_hp['metadata']['honeypot_type']}:{normalized_hp['destination_port']}) from {normalized_hp['source_ip']}",
+        },
+        tenant_id=tenant_id,
+        source_format="honeypot",
+    )
+    with _SIEM_LOG_LOCK:
+        _SIEM_LOG_STORE[tenant_id].append(siem_event)
+    _persist_siem_events([siem_event])
+    _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="deception_hits", amount=1)
+    _persist_usage(tenant_id, "deception_hits", 1)
+
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([siem_event])
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"decoy-{normalized_hp['event_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(normalized_hp, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="deception_canary",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "event": normalized_hp,
+        "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/deception/events")
+async def list_deception_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
+    return {"tenant_id": tenant_id, "count": len(events), "events": events}
