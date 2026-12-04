@@ -11,6 +11,7 @@ import {
   listWebhookConnectors,
   registerWebhookConnector,
   revokeIngestionKey,
+  testWebhookConnector,
 } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
@@ -23,6 +24,7 @@ const ConfigurationSettingsPage = () => {
   const [whName, setWhName] = useState('soc-slack');
   const [whUrl, setWhUrl] = useState('');
   const [whSecret, setWhSecret] = useState('');
+  const [whTestStatus, setWhTestStatus] = useState({});
   const [error, setError] = useState(null);
 
   const loadMetering = useCallback(async () => {
@@ -107,6 +109,21 @@ const ConfigurationSettingsPage = () => {
       await loadMetering();
     } catch (err) {
       setError(err?.message || 'Failed to remove webhook connector.');
+    }
+  };
+
+  const handleTestWebhook = async (webhookId) => {
+    setError(null);
+    try {
+      const res = await testWebhookConnector({ webhookId });
+      setWhTestStatus((prev) => ({
+        ...prev,
+        [webhookId]: res?.delivered
+          ? `Delivered (${res.status_code})`
+          : `Checked (${res?.error || `HTTP ${res?.status_code || 0}`})`,
+      }));
+    } catch (err) {
+      setError(err?.message || 'Failed to test webhook connector.');
     }
   };
 
@@ -244,14 +261,28 @@ const ConfigurationSettingsPage = () => {
               <div>
                 <span className="font-semibold text-[var(--soc-text)]">{w.name}</span>
                 <span className="ml-2 font-mono text-[var(--soc-muted)]">{w.url}</span>
+                {whTestStatus[w.webhook_id] && (
+                  <span className="ml-2 text-[11px] font-mono text-[var(--soc-blue)]">
+                    {whTestStatus[w.webhook_id]}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => handleDeleteWebhook(w.webhook_id)}
-                className="rounded border border-[var(--soc-line)] p-1 text-[var(--soc-muted)] hover:text-[var(--soc-sev-critical)]"
-              >
-                <Trash2 size={13} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleTestWebhook(w.webhook_id)}
+                  className="rounded border border-[var(--soc-line)] px-2 py-1 text-[11px] text-[var(--soc-text)] hover:border-[var(--soc-blue)]"
+                >
+                  Test
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteWebhook(w.webhook_id)}
+                  className="rounded border border-[var(--soc-line)] p-1 text-[var(--soc-muted)] hover:text-[var(--soc-sev-critical)]"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </div>
           ))}
         </div>

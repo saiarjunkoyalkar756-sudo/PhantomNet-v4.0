@@ -4,10 +4,26 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import json
+import socket
 import time
+import urllib.error
+import urllib.request
+from typing import Any
 from urllib.parse import urlparse
 
 BLOCKED_HOSTNAMES = frozenset({"localhost", "metadata.google.internal", "169.254.169.254"})
+
+
+def _is_non_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
 
 
 def validate_outbound_webhook_url(url: str) -> tuple[bool, str]:
@@ -23,15 +39,25 @@ def validate_outbound_webhook_url(url: str) -> tuple[bool, str]:
 
     try:
         ip_obj = ipaddress.ip_address(host)
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-        ):
+        if _is_non_public_ip(ip_obj):
             return False, f"Blocked non-public IP address: {host}"
+        return True, "ok"
     except ValueError:
+        pass
+
+    # Defend against DNS-rebinding / split-horizon internal resolution when DNS is available.
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            addr = info[4][0].split("%")[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr)
+                if _is_non_public_ip(resolved_ip):
+                    return False, f"Blocked DNS resolution to non-public IP: {addr}"
+            except ValueError:
+                continue
+    except OSError:
+        # Offline/test environments may use synthetic public hostnames without DNS.
         pass
     return True, "ok"
 
@@ -59,3 +85,55 @@ def verify_webhook_signature(
         return False
     _, expected = sign_webhook_payload(secret=secret, payload_bytes=payload_bytes, timestamp=timestamp)
     return hmac.compare_digest(expected, signature.strip())
+
+
+def deliver_signed_webhook(
+    *,
+    url: str,
+    secret_digest_or_key: str,
+    event_payload: dict[str, Any],
+    timeout_seconds: int = 5,
+) -> dict[str, Any]:
+    """Re-validate outbound URL against SSRF and send a signed JSON webhook payload."""
+    ok, reason = validate_outbound_webhook_url(url)
+    if not ok:
+        return {"delivered": False, "status_code": 0, "error": reason, "timestamp": 0, "signature": ""}
+
+    payload_bytes = json.dumps(event_payload, sort_keys=True).encode("utf-8")
+    ts, sig = sign_webhook_payload(secret=secret_digest_or_key, payload_bytes=payload_bytes)
+    req = urllib.request.Request(
+        url.strip(),
+        data=payload_bytes,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "PhantomNet-Webhook/4.0",
+            "X-PhantomNet-Timestamp": str(ts),
+            "X-PhantomNet-Signature": sig,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            return {
+                "delivered": 200 <= resp.status < 300,
+                "status_code": resp.status,
+                "error": None,
+                "timestamp": ts,
+                "signature": sig,
+            }
+    except urllib.error.HTTPError as exc:
+        return {
+            "delivered": False,
+            "status_code": exc.code,
+            "error": f"HTTP {exc.code}",
+            "timestamp": ts,
+            "signature": sig,
+        }
+    except Exception as exc:
+        return {
+            "delivered": False,
+            "status_code": 0,
+            "error": str(exc),
+            "timestamp": ts,
+            "signature": sig,
+        }

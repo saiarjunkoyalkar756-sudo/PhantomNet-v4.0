@@ -175,6 +175,9 @@ export const listWebhookConnectors = async () =>
 export const deleteWebhookConnector = async ({ webhookId }) =>
   unwrap(await api.delete(`/enterprise/integrations/webhooks/${encodeURIComponent(webhookId)}`));
 
+export const testWebhookConnector = async ({ webhookId }) =>
+  unwrap(await api.post(`/enterprise/integrations/webhooks/${encodeURIComponent(webhookId)}/test`));
+
 export const anchorBlockchainAudit = async ({ artifactId, payloadSha256, category = 'forensic_evidence' }) =>
   unwrap(
     await api.post('/enterprise/blockchain/anchor', {

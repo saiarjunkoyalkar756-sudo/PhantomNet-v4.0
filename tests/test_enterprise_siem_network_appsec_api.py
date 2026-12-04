@@ -254,3 +254,62 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             assert chain.json()["data"]["length"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+
+
+def test_webhook_test_endpoint_and_dns_ssrf_guard(monkeypatch):
+    from backend_api.gateway_service import main as gateway_main
+    from backend_api.gateway_service.enterprise_routes import _enterprise_read_auth
+    from backend_api.security import webhook_guard
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            webhook_guard.socket,
+            "getaddrinfo",
+            lambda host, port=None: [(2, 1, 6, "", ("127.0.0.1", 0))]
+            if host == "rebind.example.com"
+            else [(2, 1, 6, "", ("93.184.216.34", 0))],
+        )
+        ok_rebind, reason = webhook_guard.validate_outbound_webhook_url("https://rebind.example.com/hook")
+        assert ok_rebind is False
+        assert "non-public IP" in reason
+
+    monkeypatch.setattr(
+        "backend_api.gateway_service.enterprise_routes.deliver_signed_webhook",
+        lambda **kwargs: {
+            "delivered": True,
+            "status_code": 200,
+            "error": None,
+            "timestamp": 1700000000,
+            "signature": "v1=abc123",
+        },
+    )
+
+    fake_user = SimpleNamespace(tenant_id="tenant-ent-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            reg = client.post(
+                "/api/enterprise/integrations/webhooks",
+                json={
+                    "name": "test-target",
+                    "provider": "slack",
+                    "url": "https://hooks.slack.com/services/T1/B1/X1",
+                    "signing_secret": "supersecret123",
+                },
+            )
+            assert reg.status_code == 201
+            wh_id = reg.json()["data"]["webhook_id"]
+
+            tested = client.post(f"/api/enterprise/integrations/webhooks/{wh_id}/test")
+            assert tested.status_code == 200
+            data = tested.json()["data"]
+            assert data["delivered"] is True
+            assert data["status_code"] == 200
+            assert data["signature"] == "v1=abc123"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)

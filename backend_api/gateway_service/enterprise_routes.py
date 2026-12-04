@@ -30,6 +30,7 @@ from backend_api.networking.tls_pcap_inspector import (
 from backend_api.sandbox_service.static_analyzer import inspect_artifact_statically
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
 from backend_api.security.webhook_guard import (
+    deliver_signed_webhook,
     sign_webhook_payload,
     validate_outbound_webhook_url,
     verify_webhook_signature,
@@ -817,6 +818,58 @@ async def delete_enterprise_webhook(
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
+
+
+@router.post("/integrations/webhooks/{webhook_id}/test")
+async def test_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Send a signed SSRF-revalidated test event to a registered tenant webhook."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    target: dict[str, Any] | None = None
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                target = {
+                    "webhook_id": row.webhook_id,
+                    "name": row.name,
+                    "provider": row.provider,
+                    "url": row.url,
+                    "secret_digest": row.secret_digest,
+                }
+        finally:
+            db.close()
+    except Exception:
+        target = None
+    if target is None:
+        with _SIEM_LOG_LOCK:
+            target = _WEBHOOK_CONNECTORS.get(tenant_id, {}).get(webhook_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+
+    result = deliver_signed_webhook(
+        url=target["url"],
+        secret_digest_or_key=target["secret_digest"],
+        event_payload={
+            "event": "phantomnet.webhook.test",
+            "tenant_id": tenant_id,
+            "webhook_id": webhook_id,
+            "provider": target["provider"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    return {"tenant_id": tenant_id, "webhook_id": webhook_id, **result}
 
 
 @router.post("/blockchain/anchor", status_code=201)
@@ -1647,6 +1700,58 @@ async def delete_enterprise_webhook(
     return {"tenant_id": tenant_id, "deleted": webhook_id}
 
 
+@router.post("/integrations/webhooks/{webhook_id}/test")
+async def test_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Send a signed SSRF-revalidated test event to a registered tenant webhook."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    target: dict[str, Any] | None = None
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                target = {
+                    "webhook_id": row.webhook_id,
+                    "name": row.name,
+                    "provider": row.provider,
+                    "url": row.url,
+                    "secret_digest": row.secret_digest,
+                }
+        finally:
+            db.close()
+    except Exception:
+        target = None
+    if target is None:
+        with _SIEM_LOG_LOCK:
+            target = _WEBHOOK_CONNECTORS.get(tenant_id, {}).get(webhook_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+
+    result = deliver_signed_webhook(
+        url=target["url"],
+        secret_digest_or_key=target["secret_digest"],
+        event_payload={
+            "event": "phantomnet.webhook.test",
+            "tenant_id": tenant_id,
+            "webhook_id": webhook_id,
+            "provider": target["provider"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    return {"tenant_id": tenant_id, "webhook_id": webhook_id, **result}
+
+
 @router.post("/blockchain/anchor", status_code=201)
 async def anchor_tenant_audit_block(
     payload: BlockchainAnchorRequest,
@@ -2350,6 +2455,58 @@ async def delete_enterprise_webhook(
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
+
+
+@router.post("/integrations/webhooks/{webhook_id}/test")
+async def test_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Send a signed SSRF-revalidated test event to a registered tenant webhook."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    target: dict[str, Any] | None = None
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(WebhookConnectorRow)
+                .filter(
+                    WebhookConnectorRow.tenant_id == tenant_id,
+                    WebhookConnectorRow.webhook_id == webhook_id,
+                )
+                .first()
+            )
+            if row is not None:
+                target = {
+                    "webhook_id": row.webhook_id,
+                    "name": row.name,
+                    "provider": row.provider,
+                    "url": row.url,
+                    "secret_digest": row.secret_digest,
+                }
+        finally:
+            db.close()
+    except Exception:
+        target = None
+    if target is None:
+        with _SIEM_LOG_LOCK:
+            target = _WEBHOOK_CONNECTORS.get(tenant_id, {}).get(webhook_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+
+    result = deliver_signed_webhook(
+        url=target["url"],
+        secret_digest_or_key=target["secret_digest"],
+        event_payload={
+            "event": "phantomnet.webhook.test",
+            "tenant_id": tenant_id,
+            "webhook_id": webhook_id,
+            "provider": target["provider"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    return {"tenant_id": tenant_id, "webhook_id": webhook_id, **result}
 
 
 @router.post("/blockchain/anchor", status_code=201)
