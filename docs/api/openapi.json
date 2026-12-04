@@ -975,6 +975,65 @@
         }
       }
     },
+    "/api/enterprise/blockchain/anchor": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Anchor Tenant Audit Block",
+        "description": "Anchor an evidence/audit SHA-256 digest onto the tenant's hash-linked audit chain.",
+        "operationId": "anchor_tenant_audit_block_api_enterprise_blockchain_anchor_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockchainAnchorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/blockchain/chain": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Get Tenant Audit Chain",
+        "operationId": "get_tenant_audit_chain_api_enterprise_blockchain_chain_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/siem/logs": {
       "get": {
         "tags": [
@@ -1773,6 +1832,33 @@
           "target_node"
         ],
         "title": "AttackGraphPathsRequest"
+      },
+      "BlockchainAnchorRequest": {
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Artifact Id"
+          },
+          "payload_sha256": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Payload Sha256"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "default": "forensic_evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artifact_id",
+          "payload_sha256"
+        ],
+        "title": "BlockchainAnchorRequest"
       },
       "Body_login_for_access_token_api_auth_token_post": {
         "properties": {

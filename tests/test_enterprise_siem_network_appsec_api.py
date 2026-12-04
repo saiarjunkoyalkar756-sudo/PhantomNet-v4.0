@@ -242,5 +242,15 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
 
             del_wh = client.delete(f"/api/enterprise/integrations/webhooks/{wh_id}")
             assert del_wh.status_code == 200
+
+            anc = client.post(
+                "/api/enterprise/blockchain/anchor",
+                json={"artifact_id": "ev-1", "payload_sha256": "a" * 64, "category": "forensic_evidence"},
+            )
+            assert anc.status_code == 201
+            chain = client.get("/api/enterprise/blockchain/chain")
+            assert chain.status_code == 200
+            assert chain.json()["data"]["chain_valid"] is True
+            assert chain.json()["data"]["length"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)

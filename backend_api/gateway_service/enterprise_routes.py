@@ -63,6 +63,7 @@ _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deq
 _CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
 _AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _WEBHOOK_CONNECTORS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+_AUDIT_CHAIN_BLOCKS: dict[str, list[dict[str, Any]]] = defaultdict(list)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
@@ -382,6 +383,12 @@ class WebhookRegisterRequest(BaseModel):
     signing_secret: str = Field(min_length=8, max_length=256)
 
 
+class BlockchainAnchorRequest(BaseModel):
+    artifact_id: str = Field(min_length=1, max_length=120)
+    payload_sha256: str = Field(min_length=64, max_length=64)
+    category: str = "forensic_evidence"
+
+
 @router.post("/network/analyze")
 async def analyze_network_telemetry(
     payload: NetworkAnalyzeRequest,
@@ -668,6 +675,49 @@ async def delete_enterprise_webhook(
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
+
+
+@router.post("/blockchain/anchor", status_code=201)
+async def anchor_tenant_audit_block(
+    payload: BlockchainAnchorRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Anchor an evidence/audit SHA-256 digest onto the tenant's hash-linked audit chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
+        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+        index = len(chain) + 1
+        body = {
+            "index": index,
+            "tenant_id": tenant_id,
+            "artifact_id": payload.artifact_id.strip(),
+            "payload_sha256": payload.payload_sha256.strip().lower(),
+            "category": payload.category.strip(),
+            "previous_hash": prev_hash,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
+        block = {**body, "block_hash": block_hash}
+        chain.append(block)
+    return block
+
+
+@router.get("/blockchain/chain")
+async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    valid = True
+    for i, blk in enumerate(chain):
+        expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
+        if blk["previous_hash"] != expected_prev:
+            valid = False
+            break
+    return {"tenant_id": tenant_id, "length": len(chain), "chain_valid": valid, "blocks": chain}
 
 
 @router.get("/siem/logs")
@@ -1307,6 +1357,49 @@ async def delete_enterprise_webhook(
     return {"tenant_id": tenant_id, "deleted": webhook_id}
 
 
+@router.post("/blockchain/anchor", status_code=201)
+async def anchor_tenant_audit_block(
+    payload: BlockchainAnchorRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Anchor an evidence/audit SHA-256 digest onto the tenant's hash-linked audit chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
+        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+        index = len(chain) + 1
+        body = {
+            "index": index,
+            "tenant_id": tenant_id,
+            "artifact_id": payload.artifact_id.strip(),
+            "payload_sha256": payload.payload_sha256.strip().lower(),
+            "category": payload.category.strip(),
+            "previous_hash": prev_hash,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
+        block = {**body, "block_hash": block_hash}
+        chain.append(block)
+    return block
+
+
+@router.get("/blockchain/chain")
+async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    valid = True
+    for i, blk in enumerate(chain):
+        expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
+        if blk["previous_hash"] != expected_prev:
+            valid = False
+            break
+    return {"tenant_id": tenant_id, "length": len(chain), "chain_valid": valid, "blocks": chain}
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -1819,3 +1912,46 @@ async def delete_enterprise_webhook(
     if not removed:
         raise HTTPException(status_code=404, detail="Webhook integration not found")
     return {"tenant_id": tenant_id, "deleted": webhook_id}
+
+
+@router.post("/blockchain/anchor", status_code=201)
+async def anchor_tenant_audit_block(
+    payload: BlockchainAnchorRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Anchor an evidence/audit SHA-256 digest onto the tenant's hash-linked audit chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = _AUDIT_CHAIN_BLOCKS[tenant_id]
+        prev_hash = chain[-1]["block_hash"] if chain else "0" * 64
+        index = len(chain) + 1
+        body = {
+            "index": index,
+            "tenant_id": tenant_id,
+            "artifact_id": payload.artifact_id.strip(),
+            "payload_sha256": payload.payload_sha256.strip().lower(),
+            "category": payload.category.strip(),
+            "previous_hash": prev_hash,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        block_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
+        block = {**body, "block_hash": block_hash}
+        chain.append(block)
+    return block
+
+
+@router.get("/blockchain/chain")
+async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        chain = list(_AUDIT_CHAIN_BLOCKS.get(tenant_id, ()))
+    valid = True
+    for i, blk in enumerate(chain):
+        expected_prev = chain[i - 1]["block_hash"] if i > 0 else "0" * 64
+        if blk["previous_hash"] != expected_prev:
+            valid = False
+            break
+    return {"tenant_id": tenant_id, "length": len(chain), "chain_valid": valid, "blocks": chain}
