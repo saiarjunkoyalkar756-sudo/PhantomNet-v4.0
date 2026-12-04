@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend_api.bas_engine.baseline_scenarios import BASELINE_SCENARIOS
 from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
 from backend_api.attack_graph_engine.enterprise_path_analyzer import GraphEdge, analyze_attack_graph
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
@@ -455,6 +456,12 @@ class BlockchainAnchorRequest(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=120)
     payload_sha256: str = Field(min_length=64, max_length=64)
     category: str = "forensic_evidence"
+
+
+class BasSimulateRequest(BaseModel):
+    scenario_id: str = Field(min_length=3, max_length=64)
+    target_scope: str = Field(default="lab-endpoint-01", min_length=3, max_length=120)
+    authorized: bool = False
 
 
 def _load_tenant_segmentation_policies(tenant_id: str) -> list[dict[str, Any]]:
@@ -1217,6 +1224,96 @@ async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
         "chain_valid": len(tampered_blocks) == 0,
         "tampered_blocks": tampered_blocks,
         "blocks": chain,
+    }
+
+
+def _is_safe_lab_target(target_scope: str) -> bool:
+    t = target_scope.strip().lower()
+    if t.startswith("lab-") or t.endswith(".test") or t.endswith(".invalid"):
+        return True
+    return t.startswith(("192.0.2.", "198.51.100.", "203.0.113."))
+
+
+@router.get("/bas/scenarios")
+async def list_bas_scenarios(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "scenarios": BASELINE_SCENARIOS}
+
+
+@router.post("/bas/simulate")
+async def run_governed_bas_simulation(
+    payload: BasSimulateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Run a non-destructive BAS telemetry fixture with explicit authorization and audit-chain anchoring."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    if not payload.authorized:
+        raise HTTPException(status_code=400, detail="Explicit operator authorization is required before simulation.")
+    if not _is_safe_lab_target(payload.target_scope):
+        raise HTTPException(
+            status_code=400,
+            detail="Target scope blocked: only lab-* hostnames, .test/.invalid domains, or RFC 5737 test IPs are permitted.",
+        )
+
+    scenario = next((s for s in BASELINE_SCENARIOS if s["scenario_id"] == payload.scenario_id.strip()), None)
+    if scenario is None:
+        raise HTTPException(status_code=404, detail="Unknown BAS scenario_id")
+
+    event_dict = {
+        "event_type": scenario["event_type"],
+        "severity": scenario["severity"],
+        "target_scope": payload.target_scope.strip(),
+        "scenario_id": scenario["scenario_id"],
+        **scenario["payload"],
+    }
+    normalized = normalize_log_record(raw=event_dict, tenant_id=tenant_id)
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([normalized])
+    network_findings: list[dict[str, Any]] = []
+    if scenario["event_type"] == "dns_query":
+        analyzer = NetworkTelemetryAnalyzer()
+        dns_findings = analyzer.detect_dns_tunneling(
+            [
+                DnsQueryRecord(
+                    tenant_id=tenant_id,
+                    src_ip="198.51.100.10",
+                    query_name=str(scenario["payload"].get("query", "a8f3k7m2q9.example.test")),
+                )
+            ]
+        )
+        network_findings = [asdict(f) for f in dns_findings]
+
+    evidence_payload = {
+        "tenant_id": tenant_id,
+        "scenario_id": scenario["scenario_id"],
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "network_finding_count": len(network_findings),
+    }
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"bas-{scenario['scenario_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(evidence_payload, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="bas_validation",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "scenario": scenario,
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in detections
+        ],
+        "network_findings": network_findings,
+        "audit_block": audit_block,
     }
 
 
@@ -2181,6 +2278,96 @@ async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
     }
 
 
+def _is_safe_lab_target(target_scope: str) -> bool:
+    t = target_scope.strip().lower()
+    if t.startswith("lab-") or t.endswith(".test") or t.endswith(".invalid"):
+        return True
+    return t.startswith(("192.0.2.", "198.51.100.", "203.0.113."))
+
+
+@router.get("/bas/scenarios")
+async def list_bas_scenarios(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "scenarios": BASELINE_SCENARIOS}
+
+
+@router.post("/bas/simulate")
+async def run_governed_bas_simulation(
+    payload: BasSimulateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Run a non-destructive BAS telemetry fixture with explicit authorization and audit-chain anchoring."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    if not payload.authorized:
+        raise HTTPException(status_code=400, detail="Explicit operator authorization is required before simulation.")
+    if not _is_safe_lab_target(payload.target_scope):
+        raise HTTPException(
+            status_code=400,
+            detail="Target scope blocked: only lab-* hostnames, .test/.invalid domains, or RFC 5737 test IPs are permitted.",
+        )
+
+    scenario = next((s for s in BASELINE_SCENARIOS if s["scenario_id"] == payload.scenario_id.strip()), None)
+    if scenario is None:
+        raise HTTPException(status_code=404, detail="Unknown BAS scenario_id")
+
+    event_dict = {
+        "event_type": scenario["event_type"],
+        "severity": scenario["severity"],
+        "target_scope": payload.target_scope.strip(),
+        "scenario_id": scenario["scenario_id"],
+        **scenario["payload"],
+    }
+    normalized = normalize_log_record(raw=event_dict, tenant_id=tenant_id)
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([normalized])
+    network_findings: list[dict[str, Any]] = []
+    if scenario["event_type"] == "dns_query":
+        analyzer = NetworkTelemetryAnalyzer()
+        dns_findings = analyzer.detect_dns_tunneling(
+            [
+                DnsQueryRecord(
+                    tenant_id=tenant_id,
+                    src_ip="198.51.100.10",
+                    query_name=str(scenario["payload"].get("query", "a8f3k7m2q9.example.test")),
+                )
+            ]
+        )
+        network_findings = [asdict(f) for f in dns_findings]
+
+    evidence_payload = {
+        "tenant_id": tenant_id,
+        "scenario_id": scenario["scenario_id"],
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "network_finding_count": len(network_findings),
+    }
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"bas-{scenario['scenario_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(evidence_payload, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="bas_validation",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "scenario": scenario,
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in detections
+        ],
+        "network_findings": network_findings,
+        "audit_block": audit_block,
+    }
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -3016,4 +3203,94 @@ async def get_tenant_audit_chain(current_user=Depends(_enterprise_read_auth)):
         "chain_valid": len(tampered_blocks) == 0,
         "tampered_blocks": tampered_blocks,
         "blocks": chain,
+    }
+
+
+def _is_safe_lab_target(target_scope: str) -> bool:
+    t = target_scope.strip().lower()
+    if t.startswith("lab-") or t.endswith(".test") or t.endswith(".invalid"):
+        return True
+    return t.startswith(("192.0.2.", "198.51.100.", "203.0.113."))
+
+
+@router.get("/bas/scenarios")
+async def list_bas_scenarios(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "scenarios": BASELINE_SCENARIOS}
+
+
+@router.post("/bas/simulate")
+async def run_governed_bas_simulation(
+    payload: BasSimulateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Run a non-destructive BAS telemetry fixture with explicit authorization and audit-chain anchoring."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    if not payload.authorized:
+        raise HTTPException(status_code=400, detail="Explicit operator authorization is required before simulation.")
+    if not _is_safe_lab_target(payload.target_scope):
+        raise HTTPException(
+            status_code=400,
+            detail="Target scope blocked: only lab-* hostnames, .test/.invalid domains, or RFC 5737 test IPs are permitted.",
+        )
+
+    scenario = next((s for s in BASELINE_SCENARIOS if s["scenario_id"] == payload.scenario_id.strip()), None)
+    if scenario is None:
+        raise HTTPException(status_code=404, detail="Unknown BAS scenario_id")
+
+    event_dict = {
+        "event_type": scenario["event_type"],
+        "severity": scenario["severity"],
+        "target_scope": payload.target_scope.strip(),
+        "scenario_id": scenario["scenario_id"],
+        **scenario["payload"],
+    }
+    normalized = normalize_log_record(raw=event_dict, tenant_id=tenant_id)
+    detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate([normalized])
+    network_findings: list[dict[str, Any]] = []
+    if scenario["event_type"] == "dns_query":
+        analyzer = NetworkTelemetryAnalyzer()
+        dns_findings = analyzer.detect_dns_tunneling(
+            [
+                DnsQueryRecord(
+                    tenant_id=tenant_id,
+                    src_ip="198.51.100.10",
+                    query_name=str(scenario["payload"].get("query", "a8f3k7m2q9.example.test")),
+                )
+            ]
+        )
+        network_findings = [asdict(f) for f in dns_findings]
+
+    evidence_payload = {
+        "tenant_id": tenant_id,
+        "scenario_id": scenario["scenario_id"],
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "network_finding_count": len(network_findings),
+    }
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"bas-{scenario['scenario_id']}",
+        payload_sha256=hashlib.sha256(json.dumps(evidence_payload, sort_keys=True).encode("utf-8")).hexdigest(),
+        category="bas_validation",
+    )
+    return {
+        "tenant_id": tenant_id,
+        "scenario": scenario,
+        "target_scope": payload.target_scope.strip(),
+        "detection_count": len(detections),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in detections
+        ],
+        "network_findings": network_findings,
+        "audit_block": audit_block,
     }

@@ -204,3 +204,15 @@ export const createSegmentationPolicy = async ({ srcZone, dstZone, allowedPorts 
 
 export const deleteSegmentationPolicy = async ({ policyId }) =>
   unwrap(await api.delete(`/enterprise/network/policies/${encodeURIComponent(policyId)}`));
+
+export const fetchBasScenarios = async () =>
+  unwrap(await api.get('/enterprise/bas/scenarios'));
+
+export const runBasSimulation = async ({ scenarioId, targetScope, authorized }) =>
+  unwrap(
+    await api.post('/enterprise/bas/simulate', {
+      scenario_id: scenarioId,
+      target_scope: targetScope,
+      authorized,
+    }),
+  );

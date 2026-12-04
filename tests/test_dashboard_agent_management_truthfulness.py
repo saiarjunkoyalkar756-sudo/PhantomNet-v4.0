@@ -721,9 +721,12 @@ def test_red_team_playbook_page_retires_simulated_validation_controls():
     ):
         assert unsafe_component not in source
 
-    assert "Authorized Security-Validation Integration Pending" in source
-    assert "explicit authorization, tenant and target scope" in source
-    assert "immutable audit records" in source
+    assert "fetchBasScenarios" in source
+    assert "runBasSimulation" in source
+    assert "authorized" in source
+    assert "lab-*" in source
+    assert "I confirm explicit authorization" in source
+    assert "Audit Chain Block" in source
 
 
 def test_login_page_preserves_server_authoritative_auth_without_fixture_operations():

@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from phantomnet_core.contracts import EventEnvelope
+try:
+    from phantomnet_core.contracts import EventEnvelope
+except ImportError:  # pragma: no cover - optional in standalone gateway image
+    EventEnvelope = None  # type: ignore[assignment]
 
 
 BASELINE_SCENARIOS: List[Dict[str, Any]] = [

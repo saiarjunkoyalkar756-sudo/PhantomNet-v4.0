@@ -315,6 +315,44 @@ def test_webhook_test_endpoint_and_dns_ssrf_guard(monkeypatch):
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_governed_bas_scenarios_and_safeguards():
+    fake_user = SimpleNamespace(tenant_id="tenant-bas-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            sc = client.get("/api/enterprise/bas/scenarios")
+            assert sc.status_code == 200
+            assert len(sc.json()["data"]["scenarios"]) >= 5
+
+            unauth = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "lab-endpoint-01", "authorized": False},
+            )
+            assert unauth.status_code == 400
+
+            live_blocked = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "prod-db.company.com", "authorized": True},
+            )
+            assert live_blocked.status_code == 400
+
+            ok_sim = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-DNS-001", "target_scope": "lab-endpoint-01", "authorized": True},
+            )
+            assert ok_sim.status_code == 200
+            data = ok_sim.json()["data"]
+            assert data["audit_block"]["category"] == "bas_validation"
+            assert data["audit_block"]["index"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -345,6 +383,44 @@ def test_blockchain_chain_tamper_detection():
             assert bad_chain.status_code == 200
             assert bad_chain.json()["data"]["chain_valid"] is False
             assert 1 in bad_chain.json()["data"]["tampered_blocks"]
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_governed_bas_scenarios_and_safeguards():
+    fake_user = SimpleNamespace(tenant_id="tenant-bas-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            sc = client.get("/api/enterprise/bas/scenarios")
+            assert sc.status_code == 200
+            assert len(sc.json()["data"]["scenarios"]) >= 5
+
+            unauth = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "lab-endpoint-01", "authorized": False},
+            )
+            assert unauth.status_code == 400
+
+            live_blocked = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "prod-db.company.com", "authorized": True},
+            )
+            assert live_blocked.status_code == 400
+
+            ok_sim = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-DNS-001", "target_scope": "lab-endpoint-01", "authorized": True},
+            )
+            assert ok_sim.status_code == 200
+            data = ok_sim.json()["data"]
+            assert data["audit_block"]["category"] == "bas_validation"
+            assert data["audit_block"]["index"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
@@ -445,6 +521,44 @@ def test_persistent_segmentation_policies_and_webhook_formatting():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_governed_bas_scenarios_and_safeguards():
+    fake_user = SimpleNamespace(tenant_id="tenant-bas-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            sc = client.get("/api/enterprise/bas/scenarios")
+            assert sc.status_code == 200
+            assert len(sc.json()["data"]["scenarios"]) >= 5
+
+            unauth = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "lab-endpoint-01", "authorized": False},
+            )
+            assert unauth.status_code == 400
+
+            live_blocked = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "prod-db.company.com", "authorized": True},
+            )
+            assert live_blocked.status_code == 400
+
+            ok_sim = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-DNS-001", "target_scope": "lab-endpoint-01", "authorized": True},
+            )
+            assert ok_sim.status_code == 200
+            data = ok_sim.json()["data"]
+            assert data["audit_block"]["category"] == "bas_validation"
+            assert data["audit_block"]["index"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -475,6 +589,44 @@ def test_blockchain_chain_tamper_detection():
             assert bad_chain.status_code == 200
             assert bad_chain.json()["data"]["chain_valid"] is False
             assert 1 in bad_chain.json()["data"]["tampered_blocks"]
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_governed_bas_scenarios_and_safeguards():
+    fake_user = SimpleNamespace(tenant_id="tenant-bas-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            sc = client.get("/api/enterprise/bas/scenarios")
+            assert sc.status_code == 200
+            assert len(sc.json()["data"]["scenarios"]) >= 5
+
+            unauth = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "lab-endpoint-01", "authorized": False},
+            )
+            assert unauth.status_code == 400
+
+            live_blocked = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-AUTH-001", "target_scope": "prod-db.company.com", "authorized": True},
+            )
+            assert live_blocked.status_code == 400
+
+            ok_sim = client.post(
+                "/api/enterprise/bas/simulate",
+                json={"scenario_id": "BAS-DNS-001", "target_scope": "lab-endpoint-01", "authorized": True},
+            )
+            assert ok_sim.status_code == 200
+            data = ok_sim.json()["data"]
+            assert data["audit_block"]["category"] == "bas_validation"
+            assert data["audit_block"]["index"] >= 1
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
