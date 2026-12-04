@@ -40,6 +40,7 @@ from backend_api.shared.database import (
     AgentInventoryRow,
     AuditChainBlockRow,
     IngestionApiKeyRow,
+    SegmentationPolicyRow,
     SessionLocal,
     SiemLogRow,
     SiemRuleRow,
@@ -67,6 +68,7 @@ _CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
 _AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _WEBHOOK_CONNECTORS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _AUDIT_CHAIN_BLOCKS: dict[str, list[dict[str, Any]]] = defaultdict(list)
+_SEGMENTATION_POLICIES: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
@@ -81,6 +83,7 @@ def _ensure_siem_tables() -> None:
         TenantUsageRow.__table__.create(bind=sync_engine, checkfirst=True)
         WebhookConnectorRow.__table__.create(bind=sync_engine, checkfirst=True)
         AuditChainBlockRow.__table__.create(bind=sync_engine, checkfirst=True)
+        SegmentationPolicyRow.__table__.create(bind=sync_engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
@@ -454,15 +457,152 @@ class BlockchainAnchorRequest(BaseModel):
     category: str = "forensic_evidence"
 
 
+def _load_tenant_segmentation_policies(tenant_id: str) -> list[dict[str, Any]]:
+    import json
+
+    items: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(SegmentationPolicyRow)
+                .filter(SegmentationPolicyRow.tenant_id == tenant_id)
+                .order_by(SegmentationPolicyRow.id.asc())
+                .all()
+            )
+            items = [
+                {
+                    "policy_id": r.policy_id,
+                    "src_zone": r.src_zone,
+                    "dst_zone": r.dst_zone,
+                    "allowed_ports": json.loads(r.allowed_ports_json or "[]"),
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        items = []
+    if not items:
+        with _SIEM_LOG_LOCK:
+            items = list(_SEGMENTATION_POLICIES.get(tenant_id, {}).values())
+    return items
+
+
+@router.get("/network/policies")
+async def list_segmentation_policies(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"tenant_id": tenant_id, "policies": _load_tenant_segmentation_policies(tenant_id)}
+
+
+@router.post("/network/policies", status_code=201)
+async def create_segmentation_policy(
+    payload: SegmentationRuleInput,
+    current_user=Depends(_enterprise_read_auth),
+):
+    import json
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    src_zone = payload.src_zone.strip().lower()
+    dst_zone = payload.dst_zone.strip().lower()
+    allowed_ports = sorted({int(p) for p in payload.allowed_ports if 1 <= int(p) <= 65535})
+    policy_id = f"seg-{secrets.token_hex(6)}"
+    record = {
+        "policy_id": policy_id,
+        "src_zone": src_zone,
+        "dst_zone": dst_zone,
+        "allowed_ports": allowed_ports,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            existing = (
+                db.query(SegmentationPolicyRow)
+                .filter(
+                    SegmentationPolicyRow.tenant_id == tenant_id,
+                    SegmentationPolicyRow.src_zone == src_zone,
+                    SegmentationPolicyRow.dst_zone == dst_zone,
+                )
+                .first()
+            )
+            if existing is not None:
+                existing.allowed_ports_json = json.dumps(allowed_ports)
+                record["policy_id"] = existing.policy_id
+            else:
+                db.add(
+                    SegmentationPolicyRow(
+                        policy_id=policy_id,
+                        tenant_id=tenant_id,
+                        src_zone=src_zone,
+                        dst_zone=dst_zone,
+                        allowed_ports_json=json.dumps(allowed_ports),
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _SEGMENTATION_POLICIES[tenant_id][f"{src_zone}->{dst_zone}"] = record
+    return {"tenant_id": tenant_id, "policy": record}
+
+
+@router.delete("/network/policies/{policy_id}")
+async def delete_segmentation_policy(
+    policy_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    removed = False
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(SegmentationPolicyRow)
+                .filter(
+                    SegmentationPolicyRow.tenant_id == tenant_id,
+                    SegmentationPolicyRow.policy_id == policy_id,
+                )
+                .first()
+            )
+            if row is not None:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        zone_map = _SEGMENTATION_POLICIES.get(tenant_id, {})
+        for key in [k for k, v in zone_map.items() if v.get("policy_id") == policy_id]:
+            zone_map.pop(key, None)
+            removed = True
+    if not removed:
+        raise HTTPException(status_code=404, detail="Segmentation policy not found")
+    return {"tenant_id": tenant_id, "deleted": policy_id}
+
+
 @router.post("/network/analyze")
 async def analyze_network_telemetry(
     payload: NetworkAnalyzeRequest,
     current_user=Depends(_enterprise_read_auth),
 ):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    saved_rules = _load_tenant_segmentation_policies(tenant_id) if not payload.segmentation_rules else []
     rules = [
         SegmentationRule(src_zone=r.src_zone, dst_zone=r.dst_zone, allowed_ports=frozenset(r.allowed_ports))
         for r in payload.segmentation_rules
+    ] + [
+        SegmentationRule(src_zone=r["src_zone"], dst_zone=r["dst_zone"], allowed_ports=frozenset(r["allowed_ports"]))
+        for r in saved_rules
     ]
     analyzer = NetworkTelemetryAnalyzer(segmentation_rules=rules)
     flows = [
@@ -782,6 +922,7 @@ def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[st
         deliver_signed_webhook(
             url=conn["url"],
             secret_digest_or_key=conn["secret_digest"],
+            provider=conn["provider"],
             event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
         )
 
@@ -906,6 +1047,7 @@ async def test_enterprise_webhook(
     result = deliver_signed_webhook(
         url=target["url"],
         secret_digest_or_key=target["secret_digest"],
+        provider=target["provider"],
         event_payload={
             "event": "phantomnet.webhook.test",
             "tenant_id": tenant_id,
@@ -1707,6 +1849,7 @@ def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[st
         deliver_signed_webhook(
             url=conn["url"],
             secret_digest_or_key=conn["secret_digest"],
+            provider=conn["provider"],
             event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
         )
 
@@ -1831,6 +1974,7 @@ async def test_enterprise_webhook(
     result = deliver_signed_webhook(
         url=target["url"],
         secret_digest_or_key=target["secret_digest"],
+        provider=target["provider"],
         event_payload={
             "event": "phantomnet.webhook.test",
             "tenant_id": tenant_id,
@@ -2509,6 +2653,7 @@ def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[st
         deliver_signed_webhook(
             url=conn["url"],
             secret_digest_or_key=conn["secret_digest"],
+            provider=conn["provider"],
             event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
         )
 
@@ -2633,6 +2778,7 @@ async def test_enterprise_webhook(
     result = deliver_signed_webhook(
         url=target["url"],
         secret_digest_or_key=target["secret_digest"],
+        provider=target["provider"],
         event_payload={
             "event": "phantomnet.webhook.test",
             "tenant_id": tenant_id,

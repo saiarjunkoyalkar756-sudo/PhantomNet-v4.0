@@ -87,11 +87,35 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected, signature.strip())
 
 
+def format_webhook_payload(*, provider: str, event_payload: dict[str, Any]) -> dict[str, Any]:
+    """Format an outbound PhantomNet event for Slack, Teams, PagerDuty, or generic JSON webhooks."""
+    prov = (provider or "custom_webhook").strip().lower()
+    event_name = str(event_payload.get("event", "phantomnet.alert"))
+    det_count = int(event_payload.get("detection_count", 0) or 0)
+    summary = f"PhantomNet {event_name}: {det_count} detection(s) for tenant {event_payload.get('tenant_id', 'default')}"
+    if prov == "slack":
+        return {"text": summary, "phantomnet": event_payload}
+    if prov == "teams":
+        return {"@type": "MessageCard", "summary": summary, "text": summary, "phantomnet": event_payload}
+    if prov == "pagerduty":
+        return {
+            "event_action": "trigger",
+            "payload": {
+                "summary": summary,
+                "severity": "critical" if det_count > 0 else "info",
+                "source": "phantomnet-soc",
+                "custom_details": event_payload,
+            },
+        }
+    return event_payload
+
+
 def deliver_signed_webhook(
     *,
     url: str,
     secret_digest_or_key: str,
     event_payload: dict[str, Any],
+    provider: str = "custom_webhook",
     timeout_seconds: int = 5,
 ) -> dict[str, Any]:
     """Re-validate outbound URL against SSRF and send a signed JSON webhook payload."""
@@ -99,7 +123,8 @@ def deliver_signed_webhook(
     if not ok:
         return {"delivered": False, "status_code": 0, "error": reason, "timestamp": 0, "signature": ""}
 
-    payload_bytes = json.dumps(event_payload, sort_keys=True).encode("utf-8")
+    formatted = format_webhook_payload(provider=provider, event_payload=event_payload)
+    payload_bytes = json.dumps(formatted, sort_keys=True).encode("utf-8")
     ts, sig = sign_webhook_payload(secret=secret_digest_or_key, payload_bytes=payload_bytes)
     req = urllib.request.Request(
         url.strip(),

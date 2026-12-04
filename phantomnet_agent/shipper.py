@@ -10,7 +10,24 @@ import urllib.request
 from pathlib import Path
 
 
-def collect_host_metadata() -> dict[str, str]:
+def collect_listening_ports(max_ports: int = 20) -> list[int]:
+    """Read listening TCP ports from /proc/net/tcp without external dependencies."""
+    proc_tcp = Path("/proc/net/tcp")
+    if not proc_tcp.exists():
+        return []
+    ports: set[int] = set()
+    try:
+        for line in proc_tcp.read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 4 and parts[3] == "0A":  # TCP_LISTEN
+                hex_port = parts[1].split(":")[1]
+                ports.add(int(hex_port, 16))
+    except (OSError, ValueError, IndexError):
+        return []
+    return sorted(ports)[:max_ports]
+
+
+def collect_host_metadata() -> dict[str, object]:
     hostname = socket.gethostname()
     try:
         ip_addr = socket.gethostbyname(hostname)
@@ -23,6 +40,7 @@ def collect_host_metadata() -> dict[str, str]:
         "agent_version": "4.0.0",
         "ip_address": ip_addr,
         "status": "online",
+        "listening_ports": collect_listening_ports(),
     }
 
 

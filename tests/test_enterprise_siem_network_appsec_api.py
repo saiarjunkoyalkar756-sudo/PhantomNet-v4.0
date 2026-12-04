@@ -347,3 +347,64 @@ def test_siem_evaluate_dispatches_webhook_on_high_severity_detection(monkeypatch
 
     crit_det = SimpleNamespace(rule_id="r-crit", title="Brute Force", severity="critical", mitre_technique="T1110")
     assert enterprise_routes._dispatch_detection_webhooks("tenant-dispatch-1", [crit_det]) == 1
+
+
+def test_persistent_segmentation_policies_and_webhook_formatting():
+    from backend_api.security.webhook_guard import format_webhook_payload
+
+    slack_body = format_webhook_payload(
+        provider="slack",
+        event_payload={"event": "phantomnet.siem.detection", "tenant_id": "t1", "detection_count": 2},
+    )
+    assert "text" in slack_body and slack_body["phantomnet"]["detection_count"] == 2
+
+    pd_body = format_webhook_payload(
+        provider="pagerduty",
+        event_payload={"event": "phantomnet.siem.detection", "tenant_id": "t1", "detection_count": 2},
+    )
+    assert pd_body["event_action"] == "trigger"
+    assert pd_body["payload"]["severity"] == "critical"
+
+    fake_user = SimpleNamespace(tenant_id="tenant-seg-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            created = client.post(
+                "/api/enterprise/network/policies",
+                json={"src_zone": "app", "dst_zone": "db", "allowed_ports": [5432]},
+            )
+            assert created.status_code == 201
+            pid = created.json()["data"]["policy"]["policy_id"]
+
+            listed = client.get("/api/enterprise/network/policies")
+            assert listed.status_code == 200
+            assert any(p["policy_id"] == pid for p in listed.json()["data"]["policies"])
+
+            # /network/analyze auto-loads saved tenant segmentation policies when omitted
+            analyzed = client.post(
+                "/api/enterprise/network/analyze",
+                json={
+                    "flows": [
+                        {
+                            "src_ip": "10.0.0.5",
+                            "dst_ip": "10.0.1.10",
+                            "dst_port": 22,
+                            "protocol": "TCP",
+                            "src_zone": "app",
+                            "dst_zone": "db",
+                        }
+                    ]
+                },
+            )
+            assert analyzed.status_code == 200
+            assert any(f["finding_type"] == "microsegmentation_violation" for f in analyzed.json()["data"]["findings"])
+
+            deleted = client.delete(f"/api/enterprise/network/policies/{pid}")
+            assert deleted.status_code == 200
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)

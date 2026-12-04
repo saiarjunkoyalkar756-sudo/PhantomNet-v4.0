@@ -1320,3 +1320,18 @@ class AuditChainBlockRow(Base):
     previous_hash = Column(String, nullable=False)
     block_hash = Column(String, nullable=False, index=True)
     timestamp = Column(String, nullable=False)
+
+
+class SegmentationPolicyRow(Base):
+    """Tenant-scoped East-West micro-segmentation zone policy."""
+
+    __tablename__ = "segmentation_policies"
+    __table_args__ = (UniqueConstraint("tenant_id", "src_zone", "dst_zone", name="uq_seg_policy_zones"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    policy_id = Column(String, unique=True, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    src_zone = Column(String, nullable=False)
+    dst_zone = Column(String, nullable=False)
+    allowed_ports_json = Column(String, nullable=False, default="[]")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))

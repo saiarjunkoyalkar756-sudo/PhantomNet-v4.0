@@ -189,3 +189,18 @@ export const anchorBlockchainAudit = async ({ artifactId, payloadSha256, categor
 
 export const fetchBlockchainChain = async () =>
   unwrap(await api.get('/enterprise/blockchain/chain'));
+
+export const fetchSegmentationPolicies = async () =>
+  unwrap(await api.get('/enterprise/network/policies'));
+
+export const createSegmentationPolicy = async ({ srcZone, dstZone, allowedPorts }) =>
+  unwrap(
+    await api.post('/enterprise/network/policies', {
+      src_zone: srcZone,
+      dst_zone: dstZone,
+      allowed_ports: allowedPorts,
+    }),
+  );
+
+export const deleteSegmentationPolicy = async ({ policyId }) =>
+  unwrap(await api.delete(`/enterprise/network/policies/${encodeURIComponent(policyId)}`));

@@ -1,7 +1,12 @@
-import { useState } from 'react';
-import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 
-import { analyzeNetworkTelemetry } from '@/services/enterprise.service';
+import {
+  analyzeNetworkTelemetry,
+  createSegmentationPolicy,
+  deleteSegmentationPolicy,
+  fetchSegmentationPolicies,
+} from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const NetworkSegmentationPage = () => {
@@ -10,8 +15,56 @@ const NetworkSegmentationPage = () => {
   const [allowedPorts, setAllowedPorts] = useState('5432');
   const [testPort, setTestPort] = useState('22');
   const [findings, setFindings] = useState([]);
+  const [policies, setPolicies] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchSegmentationPolicies()
+      .then((res) => {
+        if (active) setPolicies(res?.policies || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const parsePorts = () =>
+    allowedPorts
+      .split(',')
+      .map((p) => Number(p.trim()))
+      .filter((p) => Number.isFinite(p) && p > 0);
+
+  const handleSavePolicy = async () => {
+    setSavingPolicy(true);
+    setError(null);
+    try {
+      await createSegmentationPolicy({
+        srcZone: srcZone.trim(),
+        dstZone: dstZone.trim(),
+        allowedPorts: parsePorts(),
+      });
+      const res = await fetchSegmentationPolicies();
+      setPolicies(res?.policies || []);
+    } catch (err) {
+      setError(err?.message || 'Unable to save zone policy.');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleDeletePolicy = async (policyId) => {
+    setError(null);
+    try {
+      await deleteSegmentationPolicy({ policyId });
+      setPolicies((prev) => prev.filter((p) => p.policy_id !== policyId));
+    } catch (err) {
+      setError(err?.message || 'Unable to delete zone policy.');
+    }
+  };
 
   const handleEvaluate = async (e) => {
     e.preventDefault();
@@ -107,16 +160,55 @@ const NetworkSegmentationPage = () => {
               className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono"
             />
           </label>
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-[var(--soc-blue)] px-3 py-2 font-semibold text-white hover:opacity-90"
-          >
-            {loading ? 'Checking...' : 'Validate Zone Flow'}
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex-1 rounded-lg bg-[var(--soc-blue)] px-3 py-2 font-semibold text-white hover:opacity-90"
+            >
+              {loading ? 'Checking...' : 'Validate Zone Flow'}
+            </button>
+            <button
+              type="button"
+              disabled={savingPolicy}
+              onClick={handleSavePolicy}
+              className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2 font-semibold text-[var(--soc-text)] hover:border-[var(--soc-blue)]"
+            >
+              {savingPolicy ? 'Saving...' : 'Save Policy'}
+            </button>
+          </div>
         </form>
 
         <section className="soc-card p-5 lg:col-span-2">
+          <h2 className="text-sm font-semibold text-[var(--soc-text)]">
+            Saved Tenant Zone Policies ({policies.length})
+          </h2>
+          {policies.length > 0 && (
+            <div className="mt-2 mb-4 space-y-1.5">
+              {policies.map((p) => (
+                <div
+                  key={p.policy_id}
+                  className="flex items-center justify-between rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-[var(--soc-text)]">
+                      {p.src_zone} → {p.dst_zone}
+                    </span>
+                    <span className="ml-2 font-mono text-[var(--soc-muted)]">
+                      ports: {(p.allowed_ports || []).join(', ') || 'none'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePolicy(p.policy_id)}
+                    className="rounded border border-[var(--soc-line)] p-1 text-[var(--soc-muted)] hover:text-[var(--soc-sev-critical)]"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <h2 className="text-sm font-semibold text-[var(--soc-text)]">
             Policy Evaluation Results ({findings.length})
           </h2>
