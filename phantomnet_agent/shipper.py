@@ -13,6 +13,182 @@ import uuid
 from pathlib import Path
 
 
+DEFAULT_FIM_PATHS: tuple[str, ...] = (
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/sudoers",
+    "/etc/ssh/sshd_config",
+    "/etc/crontab",
+)
+_CRITICAL_FIM_FILES = frozenset({"/etc/shadow", "/etc/sudoers", "/etc/ssh/sshd_config"})
+_SUSPICIOUS_CMDLINE_PATTERNS = (
+    "curl ",
+    "wget ",
+    "nc -e",
+    "ncat ",
+    "/dev/tcp/",
+    "base64 -d",
+    "python -c",
+    "python3 -c",
+    "bash -i",
+)
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        if not path.is_file():
+            return None
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def collect_fim_events(
+    *,
+    watch_paths: list[str] | tuple[str, ...] = DEFAULT_FIM_PATHS,
+    state_path: str | None = None,
+) -> list[dict[str, object]]:
+    """Compute SHA-256 hashes for critical files and emit fim_change events against baseline."""
+    current: dict[str, str] = {}
+    for raw_p in watch_paths:
+        p = Path(raw_p)
+        if p.is_dir():
+            try:
+                for child in sorted(p.iterdir()):
+                    digest = _sha256_file(child)
+                    if digest is not None:
+                        current[str(child)] = digest
+            except OSError:
+                continue
+        else:
+            digest = _sha256_file(p)
+            if digest is not None:
+                current[str(p)] = digest
+
+    if not state_path:
+        return []
+
+    sf = Path(state_path)
+    previous: dict[str, str] | None = None
+    if sf.exists():
+        try:
+            loaded = json.loads(sf.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(loaded, dict):
+                previous = {str(k): str(v) for k, v in loaded.items()}
+        except (OSError, json.JSONDecodeError):
+            previous = None
+
+    events: list[dict[str, object]] = []
+    if previous is not None:
+        all_paths = sorted(set(previous.keys()) | set(current.keys()))
+        for fpath in all_paths:
+            old_h = previous.get(fpath)
+            new_h = current.get(fpath)
+            if old_h == new_h:
+                continue
+            if old_h is None:
+                change_type = "created"
+            elif new_h is None:
+                change_type = "deleted"
+            else:
+                change_type = "modified"
+            sev = "critical" if fpath in _CRITICAL_FIM_FILES else "high"
+            events.append(
+                {
+                    "event_type": "fim_change",
+                    "severity": sev,
+                    "path": fpath,
+                    "change_type": change_type,
+                    "sha256_before": old_h,
+                    "sha256_after": new_h,
+                    "message": f"FIM {change_type} detected on {fpath}",
+                }
+            )
+
+    try:
+        sf.parent.mkdir(parents=True, exist_ok=True)
+        sf.write_text(json.dumps(current, sort_keys=True), encoding="utf-8")
+    except OSError:
+        pass
+    return events
+
+
+def collect_process_telemetry(
+    *,
+    max_processes: int = 50,
+    proc_root: str = "/proc",
+) -> list[dict[str, object]]:
+    """Collect process creation, parent-child PIDs, executable paths, and cmdlines from /proc."""
+    root = Path(proc_root)
+    if not root.exists():
+        return []
+    processes: list[dict[str, object]] = []
+    suspicious: list[dict[str, object]] = []
+    try:
+        pid_dirs = sorted((d for d in root.iterdir() if d.is_dir() and d.name.isdigit()), key=lambda d: int(d.name))
+    except OSError:
+        return []
+
+    for pdir in pid_dirs:
+        if len(processes) >= max_processes:
+            break
+        try:
+            stat_raw = (pdir / "stat").read_text(encoding="utf-8", errors="replace").strip()
+            rparen = stat_raw.rfind(")")
+            if rparen == -1:
+                continue
+            comm = stat_raw[stat_raw.find("(") + 1 : rparen]
+            rest = stat_raw[rparen + 2 :].split()
+            ppid = int(rest[1]) if len(rest) > 1 else 0
+            cmdline_raw = (pdir / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+            try:
+                exe_path = os.readlink(str(pdir / "exe"))
+            except OSError:
+                exe_path = ""
+            entry = {
+                "pid": int(pdir.name),
+                "ppid": ppid,
+                "comm": comm,
+                "exe": exe_path,
+                "cmdline": cmdline_raw[:256],
+            }
+            processes.append(entry)
+            low_cmd = cmdline_raw.lower()
+            if any(pat in low_cmd for pat in _SUSPICIOUS_CMDLINE_PATTERNS):
+                suspicious.append(entry)
+        except (OSError, ValueError, IndexError):
+            continue
+
+    events: list[dict[str, object]] = []
+    for s in suspicious:
+        events.append(
+            {
+                "event_type": "process_telemetry",
+                "severity": "high",
+                "pid": s["pid"],
+                "ppid": s["ppid"],
+                "exe": s["exe"],
+                "cmdline": s["cmdline"],
+                "message": f"Suspicious process cmdline pid={s['pid']} ppid={s['ppid']}: {s['cmdline']}",
+            }
+        )
+    if processes and not suspicious:
+        events.append(
+            {
+                "event_type": "process_telemetry",
+                "severity": "info",
+                "process_count": len(processes),
+                "sample_processes": processes[:10],
+                "message": f"Collected {len(processes)} active processes",
+            }
+        )
+    return events
+
+
 def collect_listening_ports(max_ports: int = 20) -> list[int]:
     """Read listening TCP ports from /proc/net/tcp without external dependencies."""
     proc_tcp = Path("/proc/net/tcp")
@@ -218,6 +394,9 @@ def run_shipper_cycle(
     log_path: str = "/var/log/auth.log",
     eve_log_path: str | None = "/var/log/suricata/eve.json",
     dlq_path: str | None = None,
+    fim_paths: list[str] | tuple[str, ...] = DEFAULT_FIM_PATHS,
+    fim_state_path: str | None = None,
+    proc_root: str | None = None,
     max_retries: int = 3,
     retry_delay: float = 0.5,
 ) -> dict[str, object]:
@@ -229,8 +408,10 @@ def run_shipper_cycle(
     meta = collect_host_metadata()
     lines = read_recent_log_lines(log_path)
     eve_lines = read_recent_log_lines(eve_log_path) if eve_log_path else []
+    fim_events = [json.dumps(ev) for ev in collect_fim_events(watch_paths=fim_paths, state_path=fim_state_path)] if fim_state_path else []
+    proc_events = [json.dumps(ev) for ev in collect_process_telemetry(proc_root=proc_root)] if proc_root else []
     heartbeat_event = json.dumps({"event_type": "agent_heartbeat", "severity": "info", **meta})
-    records = [heartbeat_event] + lines + eve_lines
+    records = [heartbeat_event] + lines + eve_lines + fim_events + proc_events
     payload: dict[str, object] = {"records": records, "persist": True}
     batch_id = uuid.uuid4().hex
 
@@ -277,6 +458,10 @@ def main() -> None:
     log_path = os.environ.get("PHANTOMNET_LOG_PATH", "/var/log/auth.log")
     eve_log_path = os.environ.get("PHANTOMNET_EVE_LOG_PATH", "/var/log/suricata/eve.json")
     dlq_path = os.environ.get("PHANTOMNET_DLQ_PATH", "/var/spool/phantomnet/dlq.jsonl")
+    fim_paths_raw = os.environ.get("PHANTOMNET_FIM_PATHS", "")
+    fim_paths = tuple(p.strip() for p in fim_paths_raw.split(",") if p.strip()) or DEFAULT_FIM_PATHS
+    fim_state_path = os.environ.get("PHANTOMNET_FIM_STATE_PATH", "/var/spool/phantomnet/fim_baseline.json")
+    proc_root = os.environ.get("PHANTOMNET_PROC_ROOT", "/proc")
     interval = int(os.environ.get("PHANTOMNET_SHIP_INTERVAL", "60"))
     once = os.environ.get("PHANTOMNET_RUN_ONCE", "false").lower() == "true"
 
@@ -289,6 +474,9 @@ def main() -> None:
                 log_path=log_path,
                 eve_log_path=eve_log_path,
                 dlq_path=dlq_path,
+                fim_paths=fim_paths,
+                fim_state_path=fim_state_path,
+                proc_root=proc_root,
             )
             print(json.dumps(res), flush=True)
         except Exception as exc:

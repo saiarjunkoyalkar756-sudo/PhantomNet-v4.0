@@ -85,6 +85,22 @@ DEFAULT_ENTERPRISE_RULES: tuple[SiemRule, ...] = (
         field_equals={"source_format": "suricata_eve", "event_type": "suricata_alert"},
         field_in={"severity": frozenset({"high", "critical"})},
     ),
+    SiemRule(
+        rule_id="sigma-linux-fim-critical-change",
+        title="Linux File Integrity Monitoring (FIM) Critical File Change",
+        severity="high",
+        mitre_technique="T1565.001",
+        field_equals={"event_type": "fim_change"},
+        field_in={"severity": frozenset({"high", "critical"})},
+    ),
+    SiemRule(
+        rule_id="sigma-linux-suspicious-process",
+        title="Linux Suspicious Process Execution Telemetry",
+        severity="high",
+        mitre_technique="T1059.004",
+        field_equals={"event_type": "process_telemetry"},
+        field_in={"severity": frozenset({"high", "critical"})},
+    ),
 )
 
 
@@ -220,7 +236,7 @@ def normalize_log_record(
         timestamp=now,
         src_ip=payload.get("src_ip"),
         actor=payload.get("actor"),
-        action=payload.get("action"),
+        action=payload.get("action") or payload.get("change_type") or payload.get("exe"),
         message=str(payload.get("message", "")),
         attributes=payload,
     )
