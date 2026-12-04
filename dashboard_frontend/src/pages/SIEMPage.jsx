@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Search, ShieldCheck } from 'lucide-react';
 
-import { evaluateSiemLogs, fetchSiemRules, querySiemLogs } from '@/services/enterprise.service';
+import { evaluateSiemLogs, fetchSiemCorrelations, fetchSiemRules, querySiemLogs } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
-const SOURCE_FORMATS = ['all', 'cloudtrail', 'k8s_audit', 'cef', 'syslog', 'json'];
+const SOURCE_FORMATS = ['all', 'suricata_eve', 'cloudtrail', 'k8s_audit', 'cef', 'syslog', 'json'];
 const SEVERITIES = ['all', 'critical', 'high', 'medium', 'info'];
 
 const SIEMPage = () => {
   const [logs, setLogs] = useState([]);
   const [rules, setRules] = useState([]);
+  const [correlations, setCorrelations] = useState([]);
   const [query, setQuery] = useState('');
   const [sourceFormat, setSourceFormat] = useState('all');
   const [severity, setSeverity] = useState('all');
@@ -22,12 +23,14 @@ const SIEMPage = () => {
     setLoading(true);
     setError(null);
     try {
-      const [logRes, ruleRes] = await Promise.all([
+      const [logRes, ruleRes, corrRes] = await Promise.all([
         querySiemLogs({ q: query, sourceFormat, severity, limit: 100 }),
         fetchSiemRules(),
+        fetchSiemCorrelations().catch(() => ({ correlations: [] })),
       ]);
       setLogs(logRes?.items || []);
       setRules(ruleRes?.rules || []);
+      setCorrelations(corrRes?.correlations || []);
     } catch (err) {
       setError(err?.message || 'Unable to load SIEM telemetry.');
     } finally {
@@ -211,6 +214,32 @@ const SIEMPage = () => {
                   </div>
                 ))}
               </div>
+            )}
+          </section>
+
+          <section className="soc-card p-5">
+            <h2 className="text-sm font-semibold text-[var(--soc-text)]">
+              Correlated Incidents ({correlations.length})
+            </h2>
+            {correlations.length === 0 ? (
+              <p className="mt-2 text-xs text-[var(--soc-faint)]">
+                No multi-stage correlations triggered in the current 15m window.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {correlations.map((c, idx) => (
+                  <li key={`${c.correlation_id}-${idx}`} className="rounded-lg border border-[var(--soc-line)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-[var(--soc-blue)]">
+                        {(c.mitre_tactics || []).join(' → ')}
+                      </span>
+                      <StatusPill status={c.severity} />
+                    </div>
+                    <p className="mt-1 font-medium text-[var(--soc-text)]">{c.title}</p>
+                    <p className="mt-0.5 text-[11px] text-[var(--soc-muted)]">{c.evidence_summary}</p>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
         </div>

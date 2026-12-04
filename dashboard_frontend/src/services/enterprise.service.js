@@ -283,3 +283,33 @@ export const createServerIntegration = async ({
 
 export const deleteServerIntegration = async ({ serverId }) =>
   unwrap(await api.delete(`/enterprise/integrations/servers/${encodeURIComponent(serverId)}`));
+
+export const fetchSiemCorrelations = async () =>
+  unwrap(await api.get('/enterprise/siem/correlations'));
+
+export const fetchThreatIntelIndicators = async (source = '') => {
+  const qs = source ? `?source=${encodeURIComponent(source)}` : '';
+  return unwrap(await api.get(`/enterprise/threat-intel/indicators${qs}`));
+};
+
+export const ingestMispFeed = async (payload) =>
+  unwrap(await api.post('/enterprise/threat-intel/feeds/misp', payload));
+
+export const ingestStixFeed = async (payload, source = 'stix2') =>
+  unwrap(await api.post(`/enterprise/threat-intel/feeds/stix?source=${encodeURIComponent(source)}`, payload));
+
+export const fetchSoarPlaybooks = async () =>
+  unwrap(await api.get('/enterprise/soar/playbooks'));
+
+export const executeSoarPlaybook = async (playbookId, { target, provider = 'jira', evidence = {}, dryRun = false }) =>
+  unwrap(
+    await api.post(`/enterprise/soar/playbooks/${encodeURIComponent(playbookId)}/execute`, {
+      target,
+      provider,
+      evidence,
+      dry_run: dryRun,
+    }),
+  );
+
+export const fetchSoarExecutions = async () =>
+  unwrap(await api.get('/enterprise/soar/executions'));

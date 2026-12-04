@@ -19,6 +19,7 @@ import {
   updateAutoResponsePolicy,
   verifyContainmentAudit,
 } from '@/services/governedResponse.service';
+import { executeSoarPlaybook, fetchSoarExecutions, fetchSoarPlaybooks } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 import LifecycleStepper from '@/features/governed-response/LifecycleStepper';
 import AuditChainPanel from '@/features/governed-response/AuditChainPanel';
@@ -77,6 +78,12 @@ const SOARPage = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isPreflightLoading, setIsPreflightLoading] = useState(false);
   const [isTriageLoading, setIsTriageLoading] = useState(false);
+  const [soarPlaybooks, setSoarPlaybooks] = useState([]);
+  const [soarExecutions, setSoarExecutions] = useState([]);
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState('pb-c2-beacon-containment');
+  const [soarTarget, setSoarTarget] = useState('198.51.100.44');
+  const [soarProvider, setSoarProvider] = useState('jira');
+  const [isSoarRunning, setIsSoarRunning] = useState(false);
 
   const [confirmState, setConfirmState] = useState({ open: false, type: null });
 
@@ -111,15 +118,19 @@ const SOARPage = () => {
   const loadWorkspace = async ({ refresh = false } = {}) => {
     if (refresh) setIsRefreshing(true);
     try {
-      const [requestData, policyData, autoData] = await Promise.all([
+      const [requestData, policyData, autoData, pbData, execData] = await Promise.all([
         fetchContainmentRequests(),
         fetchDefensePolicies().catch(() => []),
         fetchAutoResponsePolicy().catch(() => null),
+        fetchSoarPlaybooks().catch(() => ({ playbooks: [] })),
+        fetchSoarExecutions().catch(() => ({ executions: [] })),
       ]);
       const reqList = Array.isArray(requestData) ? requestData : [];
       setRequests(reqList);
       setPolicies(Array.isArray(policyData) ? policyData : []);
       if (autoData) setAutoPolicy(autoData);
+      setSoarPlaybooks(pbData?.playbooks || []);
+      setSoarExecutions(execData?.executions || []);
       setSelectedRequestId((current) =>
         current && reqList.some((request) => request.request_id === current)
           ? current
@@ -498,6 +509,94 @@ const SOARPage = () => {
                   <p className="soc-mono text-xs text-[var(--soc-text)]">Detection: {triageResult.detection_id}</p>
                   <StatusPill value={triageResult.automatic_enforcement ? 'unexpected enforcement' : 'no automatic enforcement'} />
                 </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="soc-card overflow-hidden">
+          <div className="border-b border-[var(--soc-line)] px-5 py-4">
+            <p className="soc-eyebrow">Declarative SOAR playbooks · human approval required</p>
+            <h2 className="mt-1 text-lg font-semibold text-[var(--soc-text)]">
+              Execute governed response playbooks &amp; ticketing
+            </h2>
+          </div>
+          <div className="space-y-4 p-5 text-xs">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              <select
+                value={selectedPlaybookId}
+                onChange={(e) => setSelectedPlaybookId(e.target.value)}
+                className="rounded-lg border border-[var(--soc-line)] bg-black/20 px-3 py-2 text-[var(--soc-text)]"
+              >
+                {(soarPlaybooks.length > 0
+                  ? soarPlaybooks
+                  : [{ playbook_id: 'pb-c2-beacon-containment', name: 'C2 Beacon & Suricata Alert Containment' }]
+                ).map((pb) => (
+                  <option key={pb.playbook_id} value={pb.playbook_id}>
+                    {pb.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                value={soarTarget}
+                onChange={(e) => setSoarTarget(e.target.value)}
+                placeholder="Target IP or agent ID"
+                className="soc-mono rounded-lg border border-[var(--soc-line)] bg-black/20 px-3 py-2 text-[var(--soc-text)]"
+              />
+              <select
+                value={soarProvider}
+                onChange={(e) => setSoarProvider(e.target.value)}
+                className="rounded-lg border border-[var(--soc-line)] bg-black/20 px-3 py-2 text-[var(--soc-text)]"
+              >
+                <option value="jira">Jira Ticketing</option>
+                <option value="servicenow">ServiceNow Incident</option>
+                <option value="pagerduty">PagerDuty Escalation</option>
+                <option value="slack">Slack SOC Channel</option>
+              </select>
+              <button
+                type="button"
+                disabled={isSoarRunning || !soarTarget.trim()}
+                onClick={async () => {
+                  setIsSoarRunning(true);
+                  setError('');
+                  try {
+                    await executeSoarPlaybook(selectedPlaybookId, {
+                      target: soarTarget.trim(),
+                      provider: soarProvider,
+                    });
+                    await loadWorkspace({ refresh: true });
+                  } catch (err) {
+                    setError(err?.message || 'Failed to execute SOAR playbook.');
+                  } finally {
+                    setIsSoarRunning(false);
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--soc-blue)] px-4 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                <Play size={14} />
+                {isSoarRunning ? 'Running…' : 'Run Playbook'}
+              </button>
+            </div>
+
+            {soarExecutions.length > 0 && (
+              <div className="space-y-2">
+                <p className="font-semibold text-[var(--soc-muted)]">
+                  Recent Playbook Executions ({soarExecutions.length})
+                </p>
+                {soarExecutions.slice(-5).reverse().map((ex) => (
+                  <div
+                    key={ex.execution_id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--soc-line)] px-3 py-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-[var(--soc-text)]">{ex.playbook_name}</span>
+                      <span className="ml-2 font-mono text-[11px] text-[var(--soc-muted)]">
+                        target={ex.target} · {ex.provider.toUpperCase()} · action={ex.remediation_action_id}
+                      </span>
+                    </div>
+                    <StatusPill value={ex.requires_human_approval ? 'pending_approval' : 'executed'} />
+                  </div>
+                ))}
               </div>
             )}
           </div>
