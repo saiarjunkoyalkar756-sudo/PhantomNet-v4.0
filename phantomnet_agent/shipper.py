@@ -27,12 +27,76 @@ def collect_listening_ports(max_ports: int = 20) -> list[int]:
     return sorted(ports)[:max_ports]
 
 
+def _hex_ipv4(hex_ip: str) -> str:
+    try:
+        raw = bytes.fromhex(hex_ip)
+        if len(raw) == 4:
+            return ".".join(str(b) for b in reversed(raw))
+    except ValueError:
+        pass
+    return "0.0.0.0"
+
+
+def collect_network_traffic(listening_ports: list[int] | None = None) -> dict[str, object]:
+    """Collect inbound/outbound ESTABLISHED TCP counts and RX/TX bytes from /proc/net."""
+    listen_set = set(listening_ports or [])
+    inbound = 0
+    outbound = 0
+    remote_ips: list[str] = []
+    proc_tcp = Path("/proc/net/tcp")
+    if proc_tcp.exists():
+        try:
+            for line in proc_tcp.read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
+                parts = line.split()
+                if len(parts) < 4 or parts[3] != "01":  # 01 = TCP_ESTABLISHED
+                    continue
+                local_port = int(parts[1].split(":")[1], 16)
+                rem_ip_hex = parts[2].split(":")[0]
+                rem_ip = _hex_ipv4(rem_ip_hex)
+                if rem_ip not in {"0.0.0.0", "127.0.0.1"} and len(remote_ips) < 10 and rem_ip not in remote_ips:
+                    remote_ips.append(rem_ip)
+                if local_port in listen_set:
+                    inbound += 1
+                else:
+                    outbound += 1
+        except (OSError, ValueError, IndexError):
+            pass
+
+    rx_bytes = 0
+    tx_bytes = 0
+    proc_dev = Path("/proc/net/dev")
+    if proc_dev.exists():
+        try:
+            for line in proc_dev.read_text(encoding="utf-8", errors="replace").splitlines()[2:]:
+                if ":" not in line:
+                    continue
+                iface, rest = line.split(":", 1)
+                if iface.strip() == "lo":
+                    continue
+                cols = rest.split()
+                if len(cols) >= 9:
+                    rx_bytes += int(cols[0])
+                    tx_bytes += int(cols[8])
+        except (OSError, ValueError, IndexError):
+            pass
+
+    return {
+        "inbound_connections": inbound,
+        "outbound_connections": outbound,
+        "rx_bytes": rx_bytes,
+        "tx_bytes": tx_bytes,
+        "top_remote_ips": remote_ips,
+    }
+
+
 def collect_host_metadata() -> dict[str, object]:
     hostname = socket.gethostname()
     try:
         ip_addr = socket.gethostbyname(hostname)
     except OSError:
         ip_addr = "127.0.0.1"
+    ports = collect_listening_ports()
+    traffic = collect_network_traffic(ports)
     return {
         "agent_id": f"agent-{hostname}",
         "hostname": hostname,
@@ -40,7 +104,8 @@ def collect_host_metadata() -> dict[str, object]:
         "agent_version": "4.0.0",
         "ip_address": ip_addr,
         "status": "online",
-        "listening_ports": collect_listening_ports(),
+        "listening_ports": ports,
+        **traffic,
     }
 
 

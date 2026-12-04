@@ -1354,3 +1354,38 @@ class RemediationActionRow(Base):
     approved_by = Column(String, nullable=True)
     audit_block_hash = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class NetworkTrafficSnapshotRow(Base):
+    """Per-agent inbound/outbound network connection and interface byte telemetry."""
+
+    __tablename__ = "network_traffic_snapshots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    agent_id = Column(String, nullable=False, index=True)
+    hostname = Column(String, nullable=False)
+    inbound_connections = Column(Integer, nullable=False, default=0)
+    outbound_connections = Column(Integer, nullable=False, default=0)
+    rx_bytes = Column(Integer, nullable=False, default=0)
+    tx_bytes = Column(Integer, nullable=False, default=0)
+    top_remote_ips_json = Column(String, nullable=False, default="[]")
+    recorded_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class ServerIntegrationRow(Base):
+    """Dashboard-managed server integration enrolled with a scoped ingestion key."""
+
+    __tablename__ = "server_integrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    server_id = Column(String, unique=True, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    hostname = Column(String, nullable=False)
+    ip_address = Column(String, nullable=False)
+    os_family = Column(String, nullable=False, default="linux")
+    environment = Column(String, nullable=False, default="production")
+    ingest_key_id = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="enrolled")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))

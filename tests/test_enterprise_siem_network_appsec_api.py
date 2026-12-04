@@ -439,6 +439,58 @@ def test_compliance_audit_export_and_blockchain_anchor():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_network_traffic_and_server_integrations():
+    fake_user = SimpleNamespace(tenant_id="tenant-net-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            hb = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        '{"event_type":"agent_heartbeat","agent_id":"agent-edge-1","hostname":"edge-1","os_family":"linux","ip_address":"16.179.197.236","inbound_connections":14,"outbound_connections":7,"rx_bytes":1048576,"tx_bytes":524288}'
+                    ],
+                    "persist": True,
+                },
+            )
+            assert hb.status_code == 200
+
+            traf = client.get("/api/enterprise/network/traffic")
+            assert traf.status_code == 200
+            tdata = traf.json()["data"]
+            assert tdata["totals"]["inbound_connections"] >= 14
+            assert tdata["totals"]["outbound_connections"] >= 7
+            assert len(tdata["series"]) >= 1
+
+            srv = client.post(
+                "/api/enterprise/integrations/servers",
+                json={
+                    "name": "edge-node",
+                    "hostname": "ip-172-31-35-95",
+                    "ip_address": "16.179.197.236",
+                    "os_family": "linux",
+                    "environment": "production",
+                },
+            )
+            assert srv.status_code == 201
+            sid = srv.json()["data"]["server"]["server_id"]
+            assert "phantomnet_agent.shipper" in srv.json()["data"]["install_command"]
+
+            lst = client.get("/api/enterprise/integrations/servers")
+            assert lst.status_code == 200
+            assert any(s["server_id"] == sid for s in lst.json()["data"]["servers"])
+
+            dlt = client.delete(f"/api/enterprise/integrations/servers/{sid}")
+            assert dlt.status_code == 200
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -593,6 +645,58 @@ def test_compliance_audit_export_and_blockchain_anchor():
             assert len(data["bundle_sha256"]) == 64
             assert data["audit_block"]["category"] == "compliance_audit_export"
             assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_network_traffic_and_server_integrations():
+    fake_user = SimpleNamespace(tenant_id="tenant-net-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            hb = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        '{"event_type":"agent_heartbeat","agent_id":"agent-edge-1","hostname":"edge-1","os_family":"linux","ip_address":"16.179.197.236","inbound_connections":14,"outbound_connections":7,"rx_bytes":1048576,"tx_bytes":524288}'
+                    ],
+                    "persist": True,
+                },
+            )
+            assert hb.status_code == 200
+
+            traf = client.get("/api/enterprise/network/traffic")
+            assert traf.status_code == 200
+            tdata = traf.json()["data"]
+            assert tdata["totals"]["inbound_connections"] >= 14
+            assert tdata["totals"]["outbound_connections"] >= 7
+            assert len(tdata["series"]) >= 1
+
+            srv = client.post(
+                "/api/enterprise/integrations/servers",
+                json={
+                    "name": "edge-node",
+                    "hostname": "ip-172-31-35-95",
+                    "ip_address": "16.179.197.236",
+                    "os_family": "linux",
+                    "environment": "production",
+                },
+            )
+            assert srv.status_code == 201
+            sid = srv.json()["data"]["server"]["server_id"]
+            assert "phantomnet_agent.shipper" in srv.json()["data"]["install_command"]
+
+            lst = client.get("/api/enterprise/integrations/servers")
+            assert lst.status_code == 200
+            assert any(s["server_id"] == sid for s in lst.json()["data"]["servers"])
+
+            dlt = client.delete(f"/api/enterprise/integrations/servers/{sid}")
+            assert dlt.status_code == 200
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
@@ -817,6 +921,58 @@ def test_compliance_audit_export_and_blockchain_anchor():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_network_traffic_and_server_integrations():
+    fake_user = SimpleNamespace(tenant_id="tenant-net-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            hb = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        '{"event_type":"agent_heartbeat","agent_id":"agent-edge-1","hostname":"edge-1","os_family":"linux","ip_address":"16.179.197.236","inbound_connections":14,"outbound_connections":7,"rx_bytes":1048576,"tx_bytes":524288}'
+                    ],
+                    "persist": True,
+                },
+            )
+            assert hb.status_code == 200
+
+            traf = client.get("/api/enterprise/network/traffic")
+            assert traf.status_code == 200
+            tdata = traf.json()["data"]
+            assert tdata["totals"]["inbound_connections"] >= 14
+            assert tdata["totals"]["outbound_connections"] >= 7
+            assert len(tdata["series"]) >= 1
+
+            srv = client.post(
+                "/api/enterprise/integrations/servers",
+                json={
+                    "name": "edge-node",
+                    "hostname": "ip-172-31-35-95",
+                    "ip_address": "16.179.197.236",
+                    "os_family": "linux",
+                    "environment": "production",
+                },
+            )
+            assert srv.status_code == 201
+            sid = srv.json()["data"]["server"]["server_id"]
+            assert "phantomnet_agent.shipper" in srv.json()["data"]["install_command"]
+
+            lst = client.get("/api/enterprise/integrations/servers")
+            assert lst.status_code == 200
+            assert any(s["server_id"] == sid for s in lst.json()["data"]["servers"])
+
+            dlt = client.delete(f"/api/enterprise/integrations/servers/{sid}")
+            assert dlt.status_code == 200
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -971,6 +1127,58 @@ def test_compliance_audit_export_and_blockchain_anchor():
             assert len(data["bundle_sha256"]) == 64
             assert data["audit_block"]["category"] == "compliance_audit_export"
             assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_network_traffic_and_server_integrations():
+    fake_user = SimpleNamespace(tenant_id="tenant-net-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            hb = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={
+                    "records": [
+                        '{"event_type":"agent_heartbeat","agent_id":"agent-edge-1","hostname":"edge-1","os_family":"linux","ip_address":"16.179.197.236","inbound_connections":14,"outbound_connections":7,"rx_bytes":1048576,"tx_bytes":524288}'
+                    ],
+                    "persist": True,
+                },
+            )
+            assert hb.status_code == 200
+
+            traf = client.get("/api/enterprise/network/traffic")
+            assert traf.status_code == 200
+            tdata = traf.json()["data"]
+            assert tdata["totals"]["inbound_connections"] >= 14
+            assert tdata["totals"]["outbound_connections"] >= 7
+            assert len(tdata["series"]) >= 1
+
+            srv = client.post(
+                "/api/enterprise/integrations/servers",
+                json={
+                    "name": "edge-node",
+                    "hostname": "ip-172-31-35-95",
+                    "ip_address": "16.179.197.236",
+                    "os_family": "linux",
+                    "environment": "production",
+                },
+            )
+            assert srv.status_code == 201
+            sid = srv.json()["data"]["server"]["server_id"]
+            assert "phantomnet_agent.shipper" in srv.json()["data"]["install_command"]
+
+            lst = client.get("/api/enterprise/integrations/servers")
+            assert lst.status_code == 200
+            assert any(s["server_id"] == sid for s in lst.json()["data"]["servers"])
+
+            dlt = client.delete(f"/api/enterprise/integrations/servers/{sid}")
+            assert dlt.status_code == 200
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)

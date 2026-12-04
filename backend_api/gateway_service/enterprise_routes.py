@@ -42,8 +42,10 @@ from backend_api.shared.database import (
     AgentInventoryRow,
     AuditChainBlockRow,
     IngestionApiKeyRow,
+    NetworkTrafficSnapshotRow,
     RemediationActionRow,
     SegmentationPolicyRow,
+    ServerIntegrationRow,
     SessionLocal,
     SiemLogRow,
     SiemRuleRow,
@@ -73,6 +75,8 @@ _WEBHOOK_CONNECTORS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _AUDIT_CHAIN_BLOCKS: dict[str, list[dict[str, Any]]] = defaultdict(list)
 _SEGMENTATION_POLICIES: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _REMEDIATION_ACTIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+_NETWORK_TRAFFIC_SNAPSHOTS: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=200))
+_SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
@@ -89,6 +93,8 @@ def _ensure_siem_tables() -> None:
         AuditChainBlockRow.__table__.create(bind=sync_engine, checkfirst=True)
         SegmentationPolicyRow.__table__.create(bind=sync_engine, checkfirst=True)
         RemediationActionRow.__table__.create(bind=sync_engine, checkfirst=True)
+        NetworkTrafficSnapshotRow.__table__.create(bind=sync_engine, checkfirst=True)
+        ServerIntegrationRow.__table__.create(bind=sync_engine, checkfirst=True)
         try:
             from sqlalchemy import text
 
@@ -111,11 +117,17 @@ def _upsert_agent_heartbeat(
     ip_address: str,
     status: str,
     listening_ports: list[int] | None = None,
+    inbound_connections: int = 0,
+    outbound_connections: int = 0,
+    rx_bytes: int = 0,
+    tx_bytes: int = 0,
+    top_remote_ips: list[str] | None = None,
 ) -> dict[str, Any]:
     import json
 
     now = datetime.now(timezone.utc)
     ports = sorted({int(p) for p in (listening_ports or []) if 1 <= int(p) <= 65535})
+    remote_ips = [str(ip).strip() for ip in (top_remote_ips or []) if str(ip).strip()][:10]
     record = {
         "tenant_id": tenant_id,
         "agent_id": agent_id.strip(),
@@ -125,10 +137,27 @@ def _upsert_agent_heartbeat(
         "ip_address": ip_address.strip(),
         "status": status.strip().lower(),
         "listening_ports": ports,
+        "inbound_connections": int(inbound_connections or 0),
+        "outbound_connections": int(outbound_connections or 0),
+        "rx_bytes": int(rx_bytes or 0),
+        "tx_bytes": int(tx_bytes or 0),
+        "top_remote_ips": remote_ips,
         "last_seen": now.isoformat(),
+    }
+    snap = {
+        "tenant_id": tenant_id,
+        "agent_id": record["agent_id"],
+        "hostname": record["hostname"],
+        "inbound_connections": record["inbound_connections"],
+        "outbound_connections": record["outbound_connections"],
+        "rx_bytes": record["rx_bytes"],
+        "tx_bytes": record["tx_bytes"],
+        "top_remote_ips": remote_ips,
+        "recorded_at": now.isoformat(),
     }
     with _SIEM_LOG_LOCK:
         _AGENT_INVENTORY[tenant_id][record["agent_id"]] = record
+        _NETWORK_TRAFFIC_SNAPSHOTS[tenant_id].append(snap)
     try:
         _ensure_siem_tables()
         db = SessionLocal()
@@ -160,6 +189,19 @@ def _upsert_agent_heartbeat(
                         last_seen=now,
                     )
                 )
+            db.add(
+                NetworkTrafficSnapshotRow(
+                    tenant_id=tenant_id,
+                    agent_id=record["agent_id"],
+                    hostname=record["hostname"],
+                    inbound_connections=record["inbound_connections"],
+                    outbound_connections=record["outbound_connections"],
+                    rx_bytes=record["rx_bytes"],
+                    tx_bytes=record["tx_bytes"],
+                    top_remote_ips_json=json.dumps(remote_ips),
+                    recorded_at=now,
+                )
+            )
             db.commit()
         finally:
             db.close()
@@ -535,6 +577,224 @@ def _load_tenant_segmentation_policies(tenant_id: str) -> list[dict[str, Any]]:
     return items
 
 
+class ServerIntegrationRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    hostname: str = Field(min_length=2, max_length=120)
+    ip_address: str = Field(min_length=3, max_length=64)
+    os_family: str = "linux"
+    environment: str = "production"
+
+
+@router.get("/network/traffic")
+async def get_network_traffic_summary(
+    limit: int = Query(default=30, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Return live inbound/outbound TCP connections and RX/TX byte telemetry across servers."""
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    snapshots: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(NetworkTrafficSnapshotRow)
+                .filter(NetworkTrafficSnapshotRow.tenant_id == tenant_id)
+                .order_by(NetworkTrafficSnapshotRow.recorded_at.desc(), NetworkTrafficSnapshotRow.id.desc())
+                .limit(limit)
+                .all()
+            )
+            snapshots = [
+                {
+                    "agent_id": r.agent_id,
+                    "hostname": r.hostname,
+                    "inbound_connections": r.inbound_connections,
+                    "outbound_connections": r.outbound_connections,
+                    "rx_bytes": r.rx_bytes,
+                    "tx_bytes": r.tx_bytes,
+                    "top_remote_ips": json.loads(r.top_remote_ips_json or "[]"),
+                    "recorded_at": r.recorded_at.isoformat() if r.recorded_at else "",
+                }
+                for r in reversed(rows)
+            ]
+        finally:
+            db.close()
+    except Exception:
+        snapshots = []
+    if not snapshots:
+        with _SIEM_LOG_LOCK:
+            snapshots = list(_NETWORK_TRAFFIC_SNAPSHOTS.get(tenant_id, ()))[-limit:]
+
+    latest_by_agent: dict[str, dict[str, Any]] = {}
+    for s in snapshots:
+        latest_by_agent[s["agent_id"]] = s
+    latest_list = list(latest_by_agent.values())
+
+    series = [
+        {
+            "label": (s["recorded_at"][11:19] if len(s.get("recorded_at", "")) >= 19 else f"T{idx+1}"),
+            "inbound": s["inbound_connections"],
+            "outbound": s["outbound_connections"],
+            "rx_mb": round(s["rx_bytes"] / (1024 * 1024), 2),
+            "tx_mb": round(s["tx_bytes"] / (1024 * 1024), 2),
+        }
+        for idx, s in enumerate(snapshots)
+    ]
+    return {
+        "tenant_id": tenant_id,
+        "totals": {
+            "inbound_connections": sum(s["inbound_connections"] for s in latest_list),
+            "outbound_connections": sum(s["outbound_connections"] for s in latest_list),
+            "rx_bytes": sum(s["rx_bytes"] for s in latest_list),
+            "tx_bytes": sum(s["tx_bytes"] for s in latest_list),
+            "reporting_servers": len(latest_list),
+        },
+        "series": series,
+        "servers": latest_list,
+    }
+
+
+@router.get("/integrations/servers")
+async def list_server_integrations(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    servers: list[dict[str, Any]] = []
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(ServerIntegrationRow)
+                .filter(ServerIntegrationRow.tenant_id == tenant_id)
+                .order_by(ServerIntegrationRow.id.desc())
+                .all()
+            )
+            servers = [
+                {
+                    "server_id": r.server_id,
+                    "name": r.name,
+                    "hostname": r.hostname,
+                    "ip_address": r.ip_address,
+                    "os_family": r.os_family,
+                    "environment": r.environment,
+                    "ingest_key_id": r.ingest_key_id,
+                    "status": r.status,
+                    "created_at": r.created_at.isoformat() if r.created_at else "",
+                }
+                for r in rows
+            ]
+        finally:
+            db.close()
+    except Exception:
+        servers = []
+    if not servers:
+        with _SIEM_LOG_LOCK:
+            servers = list(_SERVER_INTEGRATIONS.get(tenant_id, {}).values())
+    return {"tenant_id": tenant_id, "servers": servers}
+
+
+@router.post("/integrations/servers", status_code=201)
+async def create_server_integration(
+    payload: ServerIntegrationRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Enroll a server from the dashboard and issue a scoped ingestion key + shipper command."""
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    rec, raw_token = _TENANT_METERING.issue_key(tenant_id=tenant_id, name=f"srv-{payload.hostname.strip()}")
+    server_id = f"srv-{secrets.token_hex(6)}"
+    record = {
+        "server_id": server_id,
+        "name": payload.name.strip(),
+        "hostname": payload.hostname.strip(),
+        "ip_address": payload.ip_address.strip(),
+        "os_family": payload.os_family.strip().lower(),
+        "environment": payload.environment.strip().lower(),
+        "ingest_key_id": rec.key_id,
+        "status": "enrolled",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            db.add(
+                IngestionApiKeyRow(
+                    key_id=rec.key_id,
+                    tenant_id=tenant_id,
+                    name=rec.name,
+                    key_prefix=rec.key_prefix,
+                    key_digest=rec.key_digest,
+                    revoked=False,
+                )
+            )
+            db.add(
+                ServerIntegrationRow(
+                    server_id=server_id,
+                    tenant_id=tenant_id,
+                    name=record["name"],
+                    hostname=record["hostname"],
+                    ip_address=record["ip_address"],
+                    os_family=record["os_family"],
+                    environment=record["environment"],
+                    ingest_key_id=rec.key_id,
+                    status="enrolled",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        _SERVER_INTEGRATIONS[tenant_id][server_id] = record
+
+    install_command = (
+        f"PHANTOMNET_GATEWAY_URL=https://phantomnet.3.27.169.179.nip.io "
+        f"PHANTOMNET_TENANT_ID={tenant_id} "
+        f"PHANTOMNET_INGEST_KEY={raw_token} "
+        f"python3 -m phantomnet_agent.shipper"
+    )
+    return {"tenant_id": tenant_id, "server": record, "ingest_token": raw_token, "install_command": install_command}
+
+
+@router.delete("/integrations/servers/{server_id}")
+async def delete_server_integration(
+    server_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    removed = False
+    try:
+        _ensure_siem_tables()
+        db = SessionLocal()
+        try:
+            row = (
+                db.query(ServerIntegrationRow)
+                .filter(
+                    ServerIntegrationRow.tenant_id == tenant_id,
+                    ServerIntegrationRow.server_id == server_id,
+                )
+                .first()
+            )
+            if row is not None:
+                db.delete(row)
+                db.commit()
+                removed = True
+        finally:
+            db.close()
+    except Exception:
+        pass
+    with _SIEM_LOG_LOCK:
+        if _SERVER_INTEGRATIONS.get(tenant_id, {}).pop(server_id, None) is not None:
+            removed = True
+    if not removed:
+        raise HTTPException(status_code=404, detail="Server integration not found")
+    return {"tenant_id": tenant_id, "deleted": server_id}
+
+
 @router.get("/network/policies")
 async def list_segmentation_policies(current_user=Depends(_enterprise_read_auth)):
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
@@ -748,6 +1008,11 @@ async def evaluate_siem_logs(
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
                     listening_ports=ev.attributes.get("listening_ports") or [],
+                    inbound_connections=int(ev.attributes.get("inbound_connections", 0) or 0),
+                    outbound_connections=int(ev.attributes.get("outbound_connections", 0) or 0),
+                    rx_bytes=int(ev.attributes.get("rx_bytes", 0) or 0),
+                    tx_bytes=int(ev.attributes.get("tx_bytes", 0) or 0),
+                    top_remote_ips=ev.attributes.get("top_remote_ips") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
@@ -2248,6 +2513,11 @@ async def ship_siem_logs_with_ingest_key(
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
                     listening_ports=ev.attributes.get("listening_ports") or [],
+                    inbound_connections=int(ev.attributes.get("inbound_connections", 0) or 0),
+                    outbound_connections=int(ev.attributes.get("outbound_connections", 0) or 0),
+                    rx_bytes=int(ev.attributes.get("rx_bytes", 0) or 0),
+                    tx_bytes=int(ev.attributes.get("tx_bytes", 0) or 0),
+                    top_remote_ips=ev.attributes.get("top_remote_ips") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
@@ -3610,6 +3880,11 @@ async def ship_siem_logs_with_ingest_key(
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
                     listening_ports=ev.attributes.get("listening_ports") or [],
+                    inbound_connections=int(ev.attributes.get("inbound_connections", 0) or 0),
+                    outbound_connections=int(ev.attributes.get("outbound_connections", 0) or 0),
+                    rx_bytes=int(ev.attributes.get("rx_bytes", 0) or 0),
+                    tx_bytes=int(ev.attributes.get("tx_bytes", 0) or 0),
+                    top_remote_ips=ev.attributes.get("top_remote_ips") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))

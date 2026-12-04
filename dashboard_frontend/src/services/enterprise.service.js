@@ -257,3 +257,29 @@ export const ingestDeceptionEvent = async ({
 
 export const exportComplianceAuditBundle = async () =>
   unwrap(await api.get('/enterprise/compliance/export'));
+
+export const fetchNetworkTraffic = async (limit = 30) =>
+  unwrap(await api.get(`/enterprise/network/traffic?limit=${limit}`));
+
+export const listServerIntegrations = async () =>
+  unwrap(await api.get('/enterprise/integrations/servers'));
+
+export const createServerIntegration = async ({
+  name,
+  hostname,
+  ipAddress,
+  osFamily = 'linux',
+  environment = 'production',
+}) =>
+  unwrap(
+    await api.post('/enterprise/integrations/servers', {
+      name,
+      hostname,
+      ip_address: ipAddress,
+      os_family: osFamily,
+      environment,
+    }),
+  );
+
+export const deleteServerIntegration = async ({ serverId }) =>
+  unwrap(await api.delete(`/enterprise/integrations/servers/${encodeURIComponent(serverId)}`));
