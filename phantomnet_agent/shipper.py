@@ -138,11 +138,13 @@ def run_shipper_cycle(
     tenant_id: str,
     ingest_key: str,
     log_path: str = "/var/log/auth.log",
+    eve_log_path: str | None = "/var/log/suricata/eve.json",
 ) -> dict[str, object]:
     meta = collect_host_metadata()
     lines = read_recent_log_lines(log_path)
+    eve_lines = read_recent_log_lines(eve_log_path) if eve_log_path else []
     heartbeat_event = json.dumps({"event_type": "agent_heartbeat", "severity": "info", **meta})
-    records = [heartbeat_event] + lines
+    records = [heartbeat_event] + lines + eve_lines
     status, body = post_json(
         f"{gateway_url.rstrip('/')}/api/enterprise/siem/ship",
         {"records": records, "persist": True},
@@ -156,6 +158,7 @@ def main() -> None:
     tenant_id = os.environ.get("PHANTOMNET_TENANT_ID", "default")
     ingest_key = os.environ["PHANTOMNET_INGEST_KEY"]
     log_path = os.environ.get("PHANTOMNET_LOG_PATH", "/var/log/auth.log")
+    eve_log_path = os.environ.get("PHANTOMNET_EVE_LOG_PATH", "/var/log/suricata/eve.json")
     interval = int(os.environ.get("PHANTOMNET_SHIP_INTERVAL", "60"))
     once = os.environ.get("PHANTOMNET_RUN_ONCE", "false").lower() == "true"
 
@@ -166,6 +169,7 @@ def main() -> None:
                 tenant_id=tenant_id,
                 ingest_key=ingest_key,
                 log_path=log_path,
+                eve_log_path=eve_log_path,
             )
             print(json.dumps(res), flush=True)
         except Exception as exc:

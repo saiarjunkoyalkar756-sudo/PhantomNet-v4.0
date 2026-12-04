@@ -1182,3 +1182,56 @@ def test_network_traffic_and_server_integrations():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_suricata_eve_json_ingestion_and_ja3_extraction():
+    fake_user = SimpleNamespace(tenant_id="tenant-suricata-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            eve_alert = (
+                '{"timestamp":"2026-12-04T12:00:00.000000+0000","event_type":"alert",'
+                '"src_ip":"198.51.100.44","dest_ip":"10.0.1.15","dest_port":443,'
+                '"alert":{"signature_id":2024897,"signature":"ET MALWARE CobaltStrike Beacon","severity":1}}'
+            )
+            eve_tls = (
+                '{"timestamp":"2026-12-04T12:00:01.000000+0000","event_type":"tls",'
+                '"src_ip":"10.0.1.15","dest_ip":"198.51.100.44","dest_port":443,'
+                '"tls":{"sni":"c2.malicious.example","version":"TLS 1.2","ja3":{"hash":"e7d705a3286e19ea42f587b344ee6865"}}}'
+            )
+            eve_dns = (
+                '{"timestamp":"2026-12-04T12:00:02.000000+0000","event_type":"dns",'
+                '"src_ip":"10.0.1.15","dest_ip":"8.8.8.8","dest_port":53,'
+                '"dns":{"rrname":"beacon.malicious.example","type":"query"}}'
+            )
+            res = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={"records": [eve_alert, eve_tls, eve_dns], "persist": True},
+            )
+            assert res.status_code == 200
+            data = res.json()["data"]
+            assert data["ingested_count"] == 3
+            assert data["detection_count"] >= 1
+            assert any(d["rule_id"] == "sigma-suricata-ids-alert" for d in data["detections"])
+            assert data["detections"][0]["source_format"] == "suricata_eve"
+            assert data["detections"][0]["src_ip"] == "198.51.100.44"
+
+            from backend_api.siem_ingest_service.rule_engine import normalize_log_record
+
+            norm_alert = normalize_log_record(tenant_id="tenant-suricata-1", raw=eve_alert)
+            norm_tls = normalize_log_record(tenant_id="tenant-suricata-1", raw=eve_tls)
+            norm_dns = normalize_log_record(tenant_id="tenant-suricata-1", raw=eve_dns)
+            assert norm_alert.source_format == "suricata_eve"
+            assert norm_alert.event_type == "suricata_alert"
+            assert norm_alert.severity == "critical"
+            assert norm_tls.attributes["ja3_hash"] == "e7d705a3286e19ea42f587b344ee6865"
+            assert norm_tls.attributes["sni"] == "c2.malicious.example"
+            assert norm_dns.attributes["dns_query"] == "beacon.malicious.example"
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)

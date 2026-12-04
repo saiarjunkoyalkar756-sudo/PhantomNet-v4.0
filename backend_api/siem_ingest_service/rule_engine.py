@@ -77,6 +77,14 @@ DEFAULT_ENTERPRISE_RULES: tuple[SiemRule, ...] = (
         mitre_technique="T1110",
         field_contains={"message": "failed password"},
     ),
+    SiemRule(
+        rule_id="sigma-suricata-ids-alert",
+        title="Suricata IDS High/Critical Network Alert",
+        severity="high",
+        mitre_technique="T1071",
+        field_equals={"source_format": "suricata_eve", "event_type": "suricata_alert"},
+        field_in={"severity": frozenset({"high", "critical"})},
+    ),
 )
 
 
@@ -131,8 +139,48 @@ def normalize_log_record(
             fmt = "cloudtrail"
         elif payload.get("kind") == "Event" and "auditID" in payload:
             fmt = "k8s_audit"
+        elif "event_type" in payload and payload.get("event_type") in {"alert", "dns", "http", "tls", "flow"} and (
+            "src_ip" in payload or "dest_ip" in payload or "alert" in payload or "tls" in payload
+        ):
+            fmt = "suricata_eve"
         else:
             fmt = "json"
+
+    if fmt == "suricata_eve":
+        eve_type = str(payload.get("event_type", "flow")).lower()
+        alert_obj = payload.get("alert") or {}
+        tls_obj = payload.get("tls") or {}
+        dns_obj = payload.get("dns") or {}
+        http_obj = payload.get("http") or {}
+        sev_num = int(alert_obj.get("severity", 3) or 3) if alert_obj else 3
+        sev = "critical" if sev_num == 1 else "high" if sev_num == 2 else "info"
+        msg = (
+            alert_obj.get("signature")
+            or dns_obj.get("rrname")
+            or http_obj.get("url")
+            or tls_obj.get("sni")
+            or f"suricata:{eve_type}"
+        )
+        return NormalizedSiemEvent(
+            tenant_id=tenant_id,
+            source_format="suricata_eve",
+            event_type=f"suricata_{eve_type}",
+            severity=sev,
+            timestamp=now,
+            src_ip=payload.get("src_ip"),
+            action=str(alert_obj.get("action") or eve_type),
+            message=str(msg),
+            attributes={
+                **payload,
+                "dest_ip": payload.get("dest_ip"),
+                "dest_port": payload.get("dest_port"),
+                "ja3_hash": (tls_obj.get("ja3") or {}).get("hash", ""),
+                "tls_version": tls_obj.get("version", ""),
+                "sni": tls_obj.get("sni", ""),
+                "dns_query": dns_obj.get("rrname", ""),
+                "signature_id": alert_obj.get("signature_id"),
+            },
+        )
 
     if fmt == "cloudtrail":
         user_identity = payload.get("userIdentity") or {}
