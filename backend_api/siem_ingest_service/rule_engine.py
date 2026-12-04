@@ -282,3 +282,133 @@ class SiemRuleEngine:
                         )
                     )
         return detections
+
+
+@dataclass(frozen=True)
+class CorrelatedIncident:
+    """Multi-event correlated security incident across heterogeneous telemetry sources."""
+
+    tenant_id: str
+    correlation_id: str
+    title: str
+    severity: str
+    mitre_tactics: tuple[str, ...]
+    matched_event_count: int
+    src_ip: str | None
+    evidence_summary: str
+
+
+class SiemCorrelationEngine:
+    """Correlates normalized SIEM events across time windows and telemetry sources."""
+
+    def __init__(self, window_seconds: int = 900) -> None:
+        self.window_seconds = window_seconds
+
+    def correlate(self, events: Sequence[NormalizedSiemEvent]) -> list[CorrelatedIncident]:
+        if not events:
+            return []
+        latest_ts = max(e.timestamp for e in events)
+        recent = [
+            e for e in events
+            if abs((latest_ts - e.timestamp).total_seconds()) <= self.window_seconds
+        ]
+        if not recent:
+            return []
+
+        tenant_id = recent[0].tenant_id
+        incidents: list[CorrelatedIncident] = []
+
+        auth_failures = [
+            e for e in recent
+            if "failed password" in e.message.lower() or e.event_type == "auth_failure"
+        ]
+        suricata_alerts = [
+            e for e in recent
+            if e.source_format == "suricata_eve" and e.event_type == "suricata_alert"
+        ]
+        suspicious_procs = [
+            e for e in recent
+            if e.event_type == "process_telemetry" and e.severity.lower() in {"high", "critical"}
+        ]
+        fim_changes = [
+            e for e in recent
+            if e.event_type == "fim_change" and e.severity.lower() in {"high", "critical"}
+        ]
+
+        # 1. SSH/Auth brute-force burst (>= 5 failures from same src_ip)
+        by_ip: dict[str, list[NormalizedSiemEvent]] = {}
+        for ev in auth_failures:
+            if ev.src_ip:
+                by_ip.setdefault(ev.src_ip, []).append(ev)
+        for ip, group in by_ip.items():
+            if len(group) >= 5:
+                incidents.append(
+                    CorrelatedIncident(
+                        tenant_id=tenant_id,
+                        correlation_id="corr-ssh-brute-force-burst",
+                        title=f"Correlated Brute-Force Burst from {ip} ({len(group)} failures)",
+                        severity="high",
+                        mitre_tactics=("TA0006", "T1110"),
+                        matched_event_count=len(group),
+                        src_ip=ip,
+                        evidence_summary=f"{len(group)} authentication failures within {self.window_seconds}s",
+                    )
+                )
+
+        # 2. Brute force -> suspicious execution or FIM tampering
+        if auth_failures and (suspicious_procs or fim_changes):
+            lead_ip = next((e.src_ip for e in auth_failures if e.src_ip), None)
+            incidents.append(
+                CorrelatedIncident(
+                    tenant_id=tenant_id,
+                    correlation_id="corr-brute-force-to-execution",
+                    title="Multi-Stage Attack: Auth Failures Followed by Host Execution/Tampering",
+                    severity="critical",
+                    mitre_tactics=("T1110", "T1059", "T1565.001"),
+                    matched_event_count=len(auth_failures) + len(suspicious_procs) + len(fim_changes),
+                    src_ip=lead_ip,
+                    evidence_summary=(
+                        f"{len(auth_failures)} auth failure(s) correlated with "
+                        f"{len(suspicious_procs)} suspicious process(es) and {len(fim_changes)} FIM change(s)"
+                    ),
+                )
+            )
+
+        # 3. Suricata IDS alert + suspicious process telemetry
+        if suricata_alerts and suspicious_procs:
+            lead_ip = next((e.src_ip for e in suricata_alerts if e.src_ip), None)
+            incidents.append(
+                CorrelatedIncident(
+                    tenant_id=tenant_id,
+                    correlation_id="corr-suricata-c2-and-suspicious-process",
+                    title="Network-to-Endpoint Correlation: Suricata IDS Alert + Suspicious Process",
+                    severity="critical",
+                    mitre_tactics=("T1071", "T1059.004"),
+                    matched_event_count=len(suricata_alerts) + len(suspicious_procs),
+                    src_ip=lead_ip,
+                    evidence_summary=(
+                        f"{len(suricata_alerts)} Suricata alert(s) correlated with "
+                        f"{len(suspicious_procs)} suspicious process execution(s)"
+                    ),
+                )
+            )
+
+        # 4. Suspicious process + critical FIM change (persistence)
+        if suspicious_procs and fim_changes:
+            incidents.append(
+                CorrelatedIncident(
+                    tenant_id=tenant_id,
+                    correlation_id="corr-multi-stage-persistence",
+                    title="Host Persistence Correlation: Suspicious Process + Critical FIM Modification",
+                    severity="critical",
+                    mitre_tactics=("T1059.004", "T1565.001"),
+                    matched_event_count=len(suspicious_procs) + len(fim_changes),
+                    src_ip=None,
+                    evidence_summary=(
+                        f"{len(suspicious_procs)} suspicious process(es) correlated with "
+                        f"{len(fim_changes)} critical FIM modification(s)"
+                    ),
+                )
+            )
+
+        return incidents

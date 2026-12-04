@@ -59,8 +59,10 @@ from backend_api.shared.database import (
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
 from backend_api.siem_ingest_service.rule_engine import (
+    CorrelatedIncident,
     DEFAULT_ENTERPRISE_RULES,
     NormalizedSiemEvent,
+    SiemCorrelationEngine,
     SiemRule,
     SiemRuleEngine,
     normalize_log_record,
@@ -84,6 +86,32 @@ _SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 _INGEST_REPLAY_CACHE: dict[str, float] = {}
+_CORRELATION_EVENT_BUFFER: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=500))
+_CORRELATED_INCIDENTS: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+
+def _run_correlation_for_tenant(tenant_id: str, new_events: list[NormalizedSiemEvent]) -> list[dict[str, Any]]:
+    with _SIEM_LOG_LOCK:
+        buf = _CORRELATION_EVENT_BUFFER[tenant_id]
+        for ev in new_events:
+            buf.append(ev)
+        snapshot = list(buf)
+    incidents = SiemCorrelationEngine().correlate(snapshot)
+    serialized = [
+        {
+            "correlation_id": inc.correlation_id,
+            "title": inc.title,
+            "severity": inc.severity,
+            "mitre_tactics": list(inc.mitre_tactics),
+            "matched_event_count": inc.matched_event_count,
+            "src_ip": inc.src_ip,
+            "evidence_summary": inc.evidence_summary,
+        }
+        for inc in incidents
+    ]
+    with _SIEM_LOG_LOCK:
+        _CORRELATED_INCIDENTS[tenant_id] = serialized
+    return serialized
 
 
 def _claim_ephemeral_token(namespace: str, token_key: str, ttl_seconds: int) -> bool:
@@ -1080,6 +1108,7 @@ async def evaluate_siem_logs(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    correlations = _run_correlation_for_tenant(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     if payload.persist and any(str(getattr(d, "severity", "")).lower() == "critical" for d in detections):
         import hashlib
@@ -1099,6 +1128,8 @@ async def evaluate_siem_logs(
         "tenant_id": tenant_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "correlation_count": len(correlations),
+        "correlations": correlations,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
@@ -1112,6 +1143,19 @@ async def evaluate_siem_logs(
             }
             for d in detections
         ],
+    }
+
+
+@router.get("/siem/correlations")
+async def list_siem_correlations(current_user=Depends(_enterprise_read_auth)):
+    """Return active cross-source correlated security incidents for the tenant."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        items = list(_CORRELATED_INCIDENTS.get(tenant_id, []))
+    return {
+        "tenant_id": tenant_id,
+        "correlation_count": len(items),
+        "correlations": items,
     }
 
 
@@ -2687,12 +2731,15 @@ async def ship_siem_logs_with_ingest_key(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    correlations = _run_correlation_for_tenant(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
         "shipper_key_id": verified.key_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "correlation_count": len(correlations),
+        "correlations": correlations,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
@@ -4156,12 +4203,15 @@ async def ship_siem_logs_with_ingest_key(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    correlations = _run_correlation_for_tenant(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
         "shipper_key_id": verified.key_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "correlation_count": len(correlations),
+        "correlations": correlations,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
