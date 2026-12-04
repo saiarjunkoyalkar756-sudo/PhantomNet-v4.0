@@ -1,5 +1,6 @@
-const StatusPill = ({ value }) => {
-  const normalized = String(value || 'unknown').toLowerCase();
+const StatusPill = ({ value, status }) => {
+  const resolved = value ?? status ?? 'unknown';
+  const normalized = String(resolved).toLowerCase();
   let style = {
     color: 'var(--soc-sev-info)',
     backgroundColor: 'var(--soc-sev-info-bg)',
@@ -7,6 +8,9 @@ const StatusPill = ({ value }) => {
   };
 
   if (
+    normalized === 'ok' ||
+    normalized === 'online' ||
+    normalized === 'active' ||
     normalized.includes('verified') ||
     normalized.includes('approved') ||
     normalized.includes('recorded') ||
@@ -21,6 +25,8 @@ const StatusPill = ({ value }) => {
       borderColor: 'var(--soc-sev-ok-border)',
     };
   } else if (
+    normalized === 'critical' ||
+    normalized === 'high' ||
     normalized.includes('failed') ||
     normalized.includes('rejected') ||
     normalized.includes('refused') ||
@@ -34,14 +40,22 @@ const StatusPill = ({ value }) => {
       borderColor: 'var(--soc-sev-critical-border)',
     };
   } else if (
+    normalized === 'medium' ||
     normalized.includes('proposed') ||
     normalized.includes('pending') ||
-    normalized.includes('requested')
+    normalized.includes('requested') ||
+    normalized.includes('rolled_back')
   ) {
     style = {
       color: 'var(--soc-sev-medium)',
       backgroundColor: 'var(--soc-sev-medium-bg)',
       borderColor: 'var(--soc-sev-medium-border)',
+    };
+  } else if (normalized === 'low') {
+    style = {
+      color: 'var(--soc-sev-low)',
+      backgroundColor: 'var(--soc-sev-low-bg)',
+      borderColor: 'var(--soc-sev-low-border)',
     };
   }
 
@@ -50,7 +64,7 @@ const StatusPill = ({ value }) => {
       className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.09em]"
       style={style}
     >
-      {String(value || 'unknown').replaceAll('_', ' ')}
+      {String(resolved).replaceAll('_', ' ')}
     </span>
   );
 };

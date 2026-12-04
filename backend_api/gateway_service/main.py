@@ -574,6 +574,113 @@ async def retired_legacy_crypto_agility_audit():
     )
 
 
+_SAVED_HUNTS_STORE: dict[str, list[dict]] = {}
+
+
+def _run_read_only_hunt(db, tenant_id: str, dataset: str = "detections", severity: str = "", technique: str = "") -> dict:
+    query = db.query(Alert)
+    if hasattr(Alert, "tenant_id") and tenant_id != "default":
+        query = query.filter(Alert.tenant_id == tenant_id)
+    if severity:
+        query = query.filter(Alert.severity.ilike(severity.strip()))
+    alerts = query.order_by(Alert.timestamp.desc()).limit(100).all()
+    rows = []
+    tech_filter = technique.strip().lower()
+    for a in alerts:
+        ed = a.event_data or {}
+        mitre_id = str(ed.get("mitre_id") or "T1190")
+        if tech_filter and tech_filter not in mitre_id.lower():
+            continue
+        rows.append(
+            {
+                "id": str(a.alert_id or a.id),
+                "title": a.alert_name,
+                "severity": (a.severity or "medium").lower(),
+                "mitre_technique": mitre_id,
+                "source_ip": a.source_ip,
+                "status": a.status,
+                "timestamp": a.timestamp.isoformat() if a.timestamp else None,
+            }
+        )
+    return {
+        "dataset": dataset,
+        "result_count": len(rows),
+        "results": rows,
+        "note": "Hunts are read-only and do not dispatch containment or response actions.",
+    }
+
+
+@app.post("/api/threat-hunting/hunts/execute")
+async def execute_threat_hunt(
+    payload: dict,
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    db = SessionLocal()
+    try:
+        return _run_read_only_hunt(
+            db,
+            tenant_id,
+            dataset=str(payload.get("dataset") or "detections"),
+            severity=str(payload.get("severity") or ""),
+            technique=str(payload.get("technique") or ""),
+        )
+    finally:
+        db.close()
+
+
+@app.get("/api/threat-hunting/hunts/saved")
+async def list_saved_hunts(current_user: User = Depends(require_capability("alerts:read"))):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    return {"hunts": _SAVED_HUNTS_STORE.get(tenant_id, [])}
+
+
+@app.post("/api/threat-hunting/hunts/saved", status_code=201)
+async def create_saved_hunt(
+    payload: dict,
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    import secrets
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    item = {
+        "hunt_id": f"hunt-{secrets.token_hex(4)}",
+        "name": str(payload.get("name") or "Untitled Hunt")[:80],
+        "dataset": str(payload.get("dataset") or "detections"),
+        "severity": str(payload.get("severity") or ""),
+        "technique": str(payload.get("technique") or ""),
+    }
+    _SAVED_HUNTS_STORE.setdefault(tenant_id, []).append(item)
+    return {"hunt": item}
+
+
+@app.post("/api/threat-hunting/hunts/saved/{hunt_id}/execute")
+async def execute_saved_hunt(
+    hunt_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    hunt = next((h for h in _SAVED_HUNTS_STORE.get(tenant_id, []) if h["hunt_id"] == hunt_id), None)
+    if hunt is None:
+        raise HTTPException(status_code=404, detail="Saved hunt not found")
+    db = SessionLocal()
+    try:
+        return _run_read_only_hunt(db, tenant_id, hunt["dataset"], hunt["severity"], hunt["technique"])
+    finally:
+        db.close()
+
+
+@app.get("/api/threat-hunting/hunts/automated")
+async def list_automated_hunts(current_user: User = Depends(require_capability("alerts:read"))):
+    return {
+        "templates": [
+            {"id": "hunt-brute-force", "name": "SSH / Auth Brute Force", "mitre_technique": "T1110", "severity": "high"},
+            {"id": "hunt-sqli", "name": "SQL Injection Probes", "mitre_technique": "T1190", "severity": "critical"},
+            {"id": "hunt-c2-beacon", "name": "Periodic C2 Beaconing", "mitre_technique": "T1071.001", "severity": "high"},
+        ]
+    }
+
+
 @app.get("/api/threat-hunting/dashboard/summary")
 @app.get("/threat-hunting/dashboard/summary")
 async def gateway_dashboard_summary(
