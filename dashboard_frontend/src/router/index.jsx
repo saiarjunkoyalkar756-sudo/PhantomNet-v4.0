@@ -35,6 +35,10 @@ const SIEMPage = lazy(() => import('../pages/SIEMPage'));
 const CompliancePage = lazy(() => import('../pages/CompliancePage'));
 const ForensicsPage = lazy(() => import('../pages/ForensicsPage'));
 const AttackGraphPage = lazy(() => import('../pages/AttackGraphPage'));
+const NetworkOverviewPage = lazy(() => import('../pages/network/NetworkOverviewPage'));
+const NetworkSegmentationPage = lazy(() => import('../pages/network/NetworkSegmentationPage'));
+const NetworkThreatsPage = lazy(() => import('../pages/network/NetworkThreatsPage'));
+const RedTeamPlaybookUI = lazy(() => import('../pages/RedTeamPlaybookUI'));
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -83,6 +87,10 @@ const router = createBrowserRouter([
       { path: 'compliance', element: <CompliancePage /> },
       { path: 'forensics', element: <ForensicsPage /> },
       { path: 'attack-graph', element: <AttackGraphPage /> },
+      { path: 'network/overview', element: <NetworkOverviewPage /> },
+      { path: 'network/segmentation', element: <NetworkSegmentationPage /> },
+      { path: 'network/threats', element: <NetworkThreatsPage /> },
+      { path: 'bas-validation', element: <RedTeamPlaybookUI /> },
     ],
   },
 ]);

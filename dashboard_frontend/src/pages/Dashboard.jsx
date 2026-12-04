@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Cookies from 'js-cookie';
-import { RefreshCw } from 'lucide-react';
+import {
+  ArrowUpRight, ClipboardCheck, Cpu, Link2, Network, Play, RefreshCw, Shield, UsersRound, Wrench,
+} from 'lucide-react';
 import { fetchHuntDashboardSummary } from '@/services/threatHunting.service';
 import { fetchContainmentRequests } from '@/services/governedResponse.service';
+import {
+  fetchBlockchainChain,
+  fetchEnterprisePostureSummary,
+} from '@/services/enterprise.service';
 import KpiStrip from '@/features/dashboard/KpiStrip';
 import NeedsDecisionPanel from '@/features/dashboard/NeedsDecisionPanel';
 import AlertVolumeTrend from '@/features/dashboard/AlertVolumeTrend';
@@ -23,7 +30,24 @@ const Dashboard = () => {
 
   const [liveStatus, setLiveStatus] = useState('polling');
   const [liveEvents, setLiveEvents] = useState([]);
+  const [posture, setPosture] = useState(null);
+  const [chain, setChain] = useState(null);
+  const [enterpriseLoading, setEnterpriseLoading] = useState(true);
   const lastSummaryHash = useRef('');
+
+  const loadEnterprise = useCallback(async () => {
+    setEnterpriseLoading(true);
+    try {
+      const [posRes, chRes] = await Promise.all([
+        fetchEnterprisePostureSummary().catch(() => null),
+        fetchBlockchainChain().catch(() => null),
+      ]);
+      if (posRes) setPosture(posRes);
+      if (chRes) setChain(chRes);
+    } finally {
+      setEnterpriseLoading(false);
+    }
+  }, []);
 
   const loadSummary = useCallback(async () => {
     setSummaryError(null);
@@ -60,7 +84,8 @@ const Dashboard = () => {
   useEffect(() => {
     loadSummary();
     loadRequests();
-  }, [loadSummary, loadRequests]);
+    loadEnterprise();
+  }, [loadSummary, loadRequests, loadEnterprise]);
 
   useEffect(() => {
     let ws = null;
@@ -122,15 +147,15 @@ const Dashboard = () => {
   }, [loadSummary, loadRequests]);
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-4 p-4 md:p-6 lg:p-8">
+    <div className="soc-panel-enter mx-auto max-w-[1440px] space-y-5 p-4 md:p-6 lg:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="soc-eyebrow">Command center</p>
-          <h1 className="mt-0.5 text-[20px] font-semibold leading-7 text-[var(--soc-text)]">
+          <h1 className="mt-0.5 text-[22px] font-semibold tracking-tight leading-7 text-[var(--soc-text)]">
             Security operations overview
           </h1>
           <p className="text-[13px] leading-5 text-[var(--soc-muted)]">
-            Live detections, pending approvals, and platform telemetry.
+            Live detections, endpoint fleet, network segmentation, and immutable audit telemetry.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -140,7 +165,7 @@ const Dashboard = () => {
                 ? 'Connected to /ws/alerts WebSocket'
                 : 'Using 30s HTTP polling fallback'
             }
-            className="inline-flex items-center gap-1.5 text-xs text-[var(--soc-muted)]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] px-2.5 py-1 text-xs text-[var(--soc-muted)]"
             aria-live="polite"
           >
             <span
@@ -157,15 +182,117 @@ const Dashboard = () => {
             onClick={() => {
               loadSummary();
               loadRequests();
+              loadEnterprise();
             }}
             disabled={summaryLoading}
             title="Sync dashboard data"
             aria-label="Sync dashboard data"
-            className="soc-focus grid h-9 w-9 place-items-center rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] text-[var(--soc-text)] transition hover:bg-[var(--soc-panel-hover)]"
+            className="soc-focus soc-btn-primary grid h-9 w-9 place-items-center rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] text-[var(--soc-text)] transition hover:border-[var(--soc-line-strong)] hover:bg-[var(--soc-panel-hover)]"
           >
-            <RefreshCw size={15} className={summaryLoading ? 'animate-spin' : ''} />
+            <RefreshCw className={`h-4 w-4 ${summaryLoading ? 'animate-spin' : ''}`} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
+      </div>
+
+      {/* 0. Enterprise Live Telemetry Bento */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Link to="/siem" className="soc-card soc-card--interactive p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--soc-muted)]">
+            <span className="flex items-center gap-2 font-medium">
+              <Shield className="h-4 w-4 text-[var(--soc-teal)]" strokeWidth={1.75} aria-hidden="true" />
+              Enterprise SIEM
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--soc-faint)]" aria-hidden="true" />
+          </div>
+          {enterpriseLoading && !posture ? (
+            <div className="soc-skeleton mt-3 h-7 w-24" />
+          ) : (
+            <p className="soc-tabular mt-2.5 text-2xl font-semibold text-[var(--soc-text)]">
+              {posture?.siem?.active_rule_count ?? 0}{' '}
+              <span className="text-xs font-normal text-[var(--soc-muted)]">
+                rules · {posture?.siem?.recent_log_count ?? 0} logs
+              </span>
+            </p>
+          )}
+        </Link>
+
+        <Link to="/agents" className="soc-card soc-card--interactive p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--soc-muted)]">
+            <span className="flex items-center gap-2 font-medium">
+              <UsersRound className="h-4 w-4 text-[var(--soc-blue)]" strokeWidth={1.75} aria-hidden="true" />
+              Endpoint Fleet
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--soc-faint)]" aria-hidden="true" />
+          </div>
+          {enterpriseLoading && !posture ? (
+            <div className="soc-skeleton mt-3 h-7 w-24" />
+          ) : (
+            <p className="soc-tabular mt-2.5 text-2xl font-semibold text-[var(--soc-text)]">
+              {posture?.agents?.registered_count ?? 0}{' '}
+              <span className="text-xs font-normal text-[var(--soc-muted)]">registered agents</span>
+            </p>
+          )}
+        </Link>
+
+        <Link to="/compliance-reporting" className="soc-card soc-card--interactive p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--soc-muted)]">
+            <span className="flex items-center gap-2 font-medium">
+              <ClipboardCheck className="h-4 w-4 text-[var(--soc-teal)]" strokeWidth={1.75} aria-hidden="true" />
+              SOC 2 / ISO Readiness
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--soc-faint)]" aria-hidden="true" />
+          </div>
+          {enterpriseLoading && !posture ? (
+            <div className="soc-skeleton mt-3 h-7 w-24" />
+          ) : (
+            <p className="soc-tabular mt-2.5 text-2xl font-semibold text-[var(--soc-text)]">
+              {posture?.frameworks?.soc2?.score ?? 0}%{' '}
+              <span className="text-xs font-normal text-[var(--soc-muted)]">
+                ISO {posture?.frameworks?.iso_27001?.score ?? 0}%
+              </span>
+            </p>
+          )}
+        </Link>
+
+        <Link to="/forensics" className="soc-card soc-card--interactive p-4">
+          <div className="flex items-center justify-between text-xs text-[var(--soc-muted)]">
+            <span className="flex items-center gap-2 font-medium">
+              <Link2 className="h-4 w-4 text-[var(--soc-amber)]" strokeWidth={1.75} aria-hidden="true" />
+              Audit Blockchain
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-[var(--soc-faint)]" aria-hidden="true" />
+          </div>
+          {enterpriseLoading && !chain ? (
+            <div className="soc-skeleton mt-3 h-7 w-24" />
+          ) : (
+            <p className="soc-tabular mt-2.5 text-2xl font-semibold text-[var(--soc-text)]">
+              {chain?.length ?? 0}{' '}
+              <span className="text-xs font-normal text-[var(--soc-muted)]">
+                blocks · {chain?.chain_valid ? 'verified' : 'check'}
+              </span>
+            </p>
+          )}
+        </Link>
+      </div>
+
+      {/* Quick Module Launchers */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <Link to="/network/overview" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] px-3 py-1.5 text-[var(--soc-text)] transition hover:border-[var(--soc-line-strong)] active:scale-[0.98]">
+          <Network className="h-3.5 w-3.5 text-[var(--soc-teal)]" strokeWidth={1.75} aria-hidden="true" />
+          Network &amp; Deception
+        </Link>
+        <Link to="/network/segmentation" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] px-3 py-1.5 text-[var(--soc-text)] transition hover:border-[var(--soc-line-strong)] active:scale-[0.98]">
+          <Cpu className="h-3.5 w-3.5 text-[var(--soc-blue)]" strokeWidth={1.75} aria-hidden="true" />
+          Zone Policies
+        </Link>
+        <Link to="/bas-validation" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] px-3 py-1.5 text-[var(--soc-text)] transition hover:border-[var(--soc-line-strong)] active:scale-[0.98]">
+          <Play className="h-3.5 w-3.5 text-[var(--soc-amber)]" strokeWidth={1.75} aria-hidden="true" />
+          BAS Validation
+        </Link>
+        <Link to="/self-healing" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel-raised)] px-3 py-1.5 text-[var(--soc-text)] transition hover:border-[var(--soc-line-strong)] active:scale-[0.98]">
+          <Wrench className="h-3.5 w-3.5 text-[var(--soc-teal)]" strokeWidth={1.75} aria-hidden="true" />
+          Endpoint Remediation
+        </Link>
       </div>
 
       {/* 1. KPI strip */}

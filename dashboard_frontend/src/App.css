@@ -4,22 +4,23 @@
 }
 
 :root {
-  --soc-canvas: #070b12;
-  --soc-panel: #0c1320;
-  --soc-panel-raised: #111b2a;
-  --soc-panel-hover: #152235;
-  --soc-line: rgba(148, 163, 184, 0.15);
-  --soc-line-strong: rgba(148, 163, 184, 0.25);
-  --soc-text: #e8eff9;
-  --soc-muted: #94a3b8;
-  --soc-faint: #64748b;
+  --soc-canvas: #09090b;
+  --soc-bg: #080d16;
+  --soc-panel: #0d0d11;
+  --soc-panel-raised: #16161b;
+  --soc-panel-hover: #1d1d24;
+  --soc-line: rgba(255, 255, 255, 0.08);
+  --soc-line-strong: rgba(255, 255, 255, 0.16);
+  --soc-text: #f4f4f5;
+  --soc-muted: #a1a1aa;
+  --soc-faint: #71717a;
   --soc-teal: #48e1c1;
   --soc-teal-strong: #14b8a6;
   --soc-amber: #f6c453;
   --soc-red: #ff6b6b;
   --soc-blue: #69a7ff;
   --soc-radius: 14px;
-  --soc-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --soc-ease: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Semantic severity palette */
   --soc-sev-critical: #ff6b6b;
@@ -38,9 +39,9 @@
   --soc-sev-low-bg: rgba(105, 167, 255, 0.12);
   --soc-sev-low-border: rgba(105, 167, 255, 0.32);
 
-  --soc-sev-info: #94a3b8;
-  --soc-sev-info-bg: rgba(148, 163, 184, 0.12);
-  --soc-sev-info-border: rgba(148, 163, 184, 0.28);
+  --soc-sev-info: #a1a1aa;
+  --soc-sev-info-bg: rgba(161, 161, 170, 0.12);
+  --soc-sev-info-border: rgba(161, 161, 170, 0.28);
 
   --soc-sev-ok: #48e1c1;
   --soc-sev-ok-bg: rgba(72, 225, 193, 0.12);
@@ -60,8 +61,8 @@
   padding: 28px;
   color: var(--soc-text);
   background:
-    radial-gradient(circle at 80% -15%, rgba(47, 172, 178, 0.11), transparent 32%),
-    radial-gradient(circle at 10% 0%, rgba(66, 117, 192, 0.09), transparent 25%),
+    radial-gradient(circle at 80% -15%, rgba(72, 225, 193, 0.08), transparent 36%),
+    radial-gradient(circle at 12% 0%, rgba(105, 167, 255, 0.07), transparent 28%),
     var(--soc-canvas);
 }
 
@@ -75,18 +76,75 @@
 .soc-card {
   border: 1px solid var(--soc-line);
   border-radius: var(--soc-radius);
-  background: linear-gradient(145deg, rgba(17, 27, 42, 0.88), rgba(10, 17, 28, 0.92));
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
+  background: linear-gradient(155deg, rgba(22, 22, 27, 0.94), rgba(13, 13, 17, 0.98));
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 220ms var(--soc-ease), box-shadow 220ms var(--soc-ease);
 }
 
 .soc-card--interactive {
-  transition: border-color 180ms var(--soc-ease), transform 180ms var(--soc-ease), background 180ms var(--soc-ease);
+  transition: border-color 220ms var(--soc-ease), transform 220ms var(--soc-ease), background 220ms var(--soc-ease), box-shadow 220ms var(--soc-ease);
 }
 
 .soc-card--interactive:hover {
   border-color: var(--soc-line-strong);
   transform: translateY(-2px);
-  background: linear-gradient(145deg, rgba(21, 34, 53, 0.95), rgba(11, 20, 32, 0.98));
+  background: linear-gradient(155deg, rgba(29, 29, 36, 0.96), rgba(16, 16, 22, 0.98));
+  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.soc-card--interactive:active {
+  transform: scale(0.99);
+}
+
+.soc-btn-primary {
+  position: relative;
+  overflow: hidden;
+  transition: transform 150ms var(--soc-ease), box-shadow 220ms var(--soc-ease), opacity 150ms ease;
+}
+
+.soc-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.18) 50%, transparent 75%);
+  transform: translateX(-100%);
+  transition: transform 520ms var(--soc-ease);
+  pointer-events: none;
+}
+
+.soc-btn-primary:hover::after {
+  transform: translateX(100%);
+}
+
+.soc-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.soc-skeleton {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.03) 75%);
+  background-size: 200% 100%;
+  animation: soc-shimmer 1.6s infinite linear;
+  border-radius: 8px;
+}
+
+.soc-panel-enter {
+  animation: soc-fade-up 260ms var(--soc-ease) both;
+}
+
+@keyframes soc-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes soc-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .soc-eyebrow {
