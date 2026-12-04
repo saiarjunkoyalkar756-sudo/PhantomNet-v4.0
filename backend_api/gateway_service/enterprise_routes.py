@@ -89,6 +89,15 @@ def _ensure_siem_tables() -> None:
         AuditChainBlockRow.__table__.create(bind=sync_engine, checkfirst=True)
         SegmentationPolicyRow.__table__.create(bind=sync_engine, checkfirst=True)
         RemediationActionRow.__table__.create(bind=sync_engine, checkfirst=True)
+        try:
+            from sqlalchemy import text
+
+            with sync_engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE agent_inventory ADD COLUMN IF NOT EXISTS listening_ports_json TEXT DEFAULT '[]'")
+                )
+        except Exception:
+            pass
         _SIEM_TABLE_READY = True
 
 
@@ -101,8 +110,12 @@ def _upsert_agent_heartbeat(
     agent_version: str,
     ip_address: str,
     status: str,
+    listening_ports: list[int] | None = None,
 ) -> dict[str, Any]:
+    import json
+
     now = datetime.now(timezone.utc)
+    ports = sorted({int(p) for p in (listening_ports or []) if 1 <= int(p) <= 65535})
     record = {
         "tenant_id": tenant_id,
         "agent_id": agent_id.strip(),
@@ -111,6 +124,7 @@ def _upsert_agent_heartbeat(
         "agent_version": agent_version.strip(),
         "ip_address": ip_address.strip(),
         "status": status.strip().lower(),
+        "listening_ports": ports,
         "last_seen": now.isoformat(),
     }
     with _SIEM_LOG_LOCK:
@@ -130,6 +144,7 @@ def _upsert_agent_heartbeat(
                 existing.agent_version = record["agent_version"]
                 existing.ip_address = record["ip_address"]
                 existing.status = record["status"]
+                existing.listening_ports_json = json.dumps(ports)
                 existing.last_seen = now
             else:
                 db.add(
@@ -141,6 +156,7 @@ def _upsert_agent_heartbeat(
                         agent_version=record["agent_version"],
                         ip_address=record["ip_address"],
                         status=record["status"],
+                        listening_ports_json=json.dumps(ports),
                         last_seen=now,
                     )
                 )
@@ -731,6 +747,7 @@ async def evaluate_siem_logs(
                     agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
+                    listening_ports=ev.attributes.get("listening_ports") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
@@ -2132,6 +2149,7 @@ async def ship_siem_logs_with_ingest_key(
                     agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
+                    listening_ports=ev.attributes.get("listening_ports") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
@@ -3136,6 +3154,7 @@ async def list_enterprise_agents(current_user=Depends(_enterprise_read_auth)):
                     "agent_version": r.agent_version,
                     "ip_address": r.ip_address,
                     "status": r.status,
+                    "listening_ports": __import__("json").loads(getattr(r, "listening_ports_json", "[]") or "[]"),
                     "last_seen": r.last_seen.isoformat(),
                 }
                 for r in rows
@@ -3394,6 +3413,7 @@ async def ship_siem_logs_with_ingest_key(
                     agent_version=str(ev.attributes.get("agent_version", "4.0.0")),
                     ip_address=str(ev.attributes.get("ip_address", "127.0.0.1")),
                     status=str(ev.attributes.get("status", "online")),
+                    listening_ports=ev.attributes.get("listening_ports") or [],
                 )
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))

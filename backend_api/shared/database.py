@@ -1260,6 +1260,7 @@ class AgentInventoryRow(Base):
     agent_version = Column(String, nullable=False, default="4.0.0")
     ip_address = Column(String, nullable=False, default="127.0.0.1")
     status = Column(String, nullable=False, default="online")
+    listening_ports_json = Column(String, nullable=False, default="[]")
     last_seen = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
 
 

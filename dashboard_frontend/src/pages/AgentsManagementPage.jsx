@@ -140,6 +140,7 @@ const AgentsManagementPage = () => {
                   </div>
                   <p className="mt-1 font-mono text-[11px] text-[var(--soc-muted)]">
                     os={ag.os_family} ip={ag.ip_address} ver={ag.agent_version}
+                    {(ag.listening_ports || []).length > 0 && ` ports=${ag.listening_ports.join(',')}`}
                   </p>
                 </div>
               ))
