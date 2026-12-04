@@ -313,3 +313,37 @@ def test_webhook_test_endpoint_and_dns_ssrf_guard(monkeypatch):
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_siem_evaluate_dispatches_webhook_on_high_severity_detection(monkeypatch):
+    from backend_api.gateway_service import enterprise_routes
+
+    sent_calls = []
+    monkeypatch.setattr(
+        enterprise_routes,
+        "deliver_signed_webhook",
+        lambda **kwargs: sent_calls.append(kwargs) or {"delivered": True, "status_code": 200},
+    )
+    with enterprise_routes._SIEM_LOG_LOCK:
+        enterprise_routes._WEBHOOK_CONNECTORS["tenant-dispatch-1"]["wh-1"] = {
+            "webhook_id": "wh-1",
+            "name": "soc-alerts",
+            "provider": "slack",
+            "url": "https://hooks.slack.com/services/T1/B1/X1",
+            "secret_digest": "digest-1",
+            "created_at": "2026-12-04T00:00:00Z",
+        }
+
+    low_det = SimpleNamespace(rule_id="r-low", title="Info", severity="info", mitre_technique="T1082")
+    assert enterprise_routes._dispatch_detection_webhooks("tenant-dispatch-1", [low_det]) == 0
+    assert len(sent_calls) == 0
+
+    enterprise_routes._send_webhook_batch(
+        enterprise_routes._load_tenant_webhooks("tenant-dispatch-1"),
+        {"event": "phantomnet.siem.detection", "tenant_id": "tenant-dispatch-1", "detection_count": 1},
+    )
+    assert len(sent_calls) == 1
+    assert sent_calls[0]["event_payload"]["webhook_id"] == "wh-1"
+
+    crit_det = SimpleNamespace(rule_id="r-crit", title="Brute Force", severity="critical", mitre_technique="T1110")
+    assert enterprise_routes._dispatch_detection_webhooks("tenant-dispatch-1", [crit_det]) == 1

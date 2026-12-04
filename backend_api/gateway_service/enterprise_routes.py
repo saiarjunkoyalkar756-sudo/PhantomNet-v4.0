@@ -567,10 +567,12 @@ async def evaluate_siem_logs(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
         "detections": [
             {
                 "rule_id": d.rule_id,
@@ -742,9 +744,7 @@ async def register_enterprise_webhook(
     }
 
 
-@router.get("/integrations/webhooks")
-async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
-    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+def _load_tenant_webhooks(tenant_id: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
         _ensure_siem_tables()
@@ -762,6 +762,7 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
                     "name": r.name,
                     "provider": r.provider,
                     "url": r.url,
+                    "secret_digest": r.secret_digest,
                     "created_at": r.created_at.isoformat() if r.created_at else "",
                 }
                 for r in rows
@@ -772,16 +773,60 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
         items = []
     if not items:
         with _SIEM_LOG_LOCK:
-            items = [
-                {
-                    "webhook_id": w["webhook_id"],
-                    "name": w["name"],
-                    "provider": w["provider"],
-                    "url": w["url"],
-                    "created_at": w["created_at"],
-                }
-                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-            ]
+            items = list(_WEBHOOK_CONNECTORS.get(tenant_id, {}).values())
+    return items
+
+
+def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[str, Any]) -> None:
+    for conn in connectors:
+        deliver_signed_webhook(
+            url=conn["url"],
+            secret_digest_or_key=conn["secret_digest"],
+            event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
+        )
+
+
+def _dispatch_detection_webhooks(tenant_id: str, detections: list[Any]) -> int:
+    high_sev = [d for d in detections if str(getattr(d, "severity", "")).lower() in {"high", "critical"}]
+    if not high_sev:
+        return 0
+    connectors = _load_tenant_webhooks(tenant_id)
+    if not connectors:
+        return 0
+    from threading import Thread
+
+    payload = {
+        "event": "phantomnet.siem.detection",
+        "tenant_id": tenant_id,
+        "detection_count": len(high_sev),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in high_sev[:10]
+        ],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    Thread(target=_send_webhook_batch, args=(connectors, payload), daemon=True).start()
+    return len(connectors)
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = [
+        {
+            "webhook_id": w["webhook_id"],
+            "name": w["name"],
+            "provider": w["provider"],
+            "url": w["url"],
+            "created_at": w["created_at"],
+        }
+        for w in _load_tenant_webhooks(tenant_id)
+    ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
@@ -1449,11 +1494,13 @@ async def ship_siem_logs_with_ingest_key(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
         "shipper_key_id": verified.key_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
         "detections": [
             {
                 "rule_id": d.rule_id,
@@ -1622,9 +1669,7 @@ async def register_enterprise_webhook(
     }
 
 
-@router.get("/integrations/webhooks")
-async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
-    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+def _load_tenant_webhooks(tenant_id: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
         _ensure_siem_tables()
@@ -1642,6 +1687,7 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
                     "name": r.name,
                     "provider": r.provider,
                     "url": r.url,
+                    "secret_digest": r.secret_digest,
                     "created_at": r.created_at.isoformat() if r.created_at else "",
                 }
                 for r in rows
@@ -1652,16 +1698,60 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
         items = []
     if not items:
         with _SIEM_LOG_LOCK:
-            items = [
-                {
-                    "webhook_id": w["webhook_id"],
-                    "name": w["name"],
-                    "provider": w["provider"],
-                    "url": w["url"],
-                    "created_at": w["created_at"],
-                }
-                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-            ]
+            items = list(_WEBHOOK_CONNECTORS.get(tenant_id, {}).values())
+    return items
+
+
+def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[str, Any]) -> None:
+    for conn in connectors:
+        deliver_signed_webhook(
+            url=conn["url"],
+            secret_digest_or_key=conn["secret_digest"],
+            event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
+        )
+
+
+def _dispatch_detection_webhooks(tenant_id: str, detections: list[Any]) -> int:
+    high_sev = [d for d in detections if str(getattr(d, "severity", "")).lower() in {"high", "critical"}]
+    if not high_sev:
+        return 0
+    connectors = _load_tenant_webhooks(tenant_id)
+    if not connectors:
+        return 0
+    from threading import Thread
+
+    payload = {
+        "event": "phantomnet.siem.detection",
+        "tenant_id": tenant_id,
+        "detection_count": len(high_sev),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in high_sev[:10]
+        ],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    Thread(target=_send_webhook_batch, args=(connectors, payload), daemon=True).start()
+    return len(connectors)
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = [
+        {
+            "webhook_id": w["webhook_id"],
+            "name": w["name"],
+            "provider": w["provider"],
+            "url": w["url"],
+            "created_at": w["created_at"],
+        }
+        for w in _load_tenant_webhooks(tenant_id)
+    ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
@@ -2206,11 +2296,13 @@ async def ship_siem_logs_with_ingest_key(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
         "shipper_key_id": verified.key_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "webhook_dispatched_count": dispatched,
         "detections": [
             {
                 "rule_id": d.rule_id,
@@ -2379,9 +2471,7 @@ async def register_enterprise_webhook(
     }
 
 
-@router.get("/integrations/webhooks")
-async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
-    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+def _load_tenant_webhooks(tenant_id: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
         _ensure_siem_tables()
@@ -2399,6 +2489,7 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
                     "name": r.name,
                     "provider": r.provider,
                     "url": r.url,
+                    "secret_digest": r.secret_digest,
                     "created_at": r.created_at.isoformat() if r.created_at else "",
                 }
                 for r in rows
@@ -2409,16 +2500,60 @@ async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
         items = []
     if not items:
         with _SIEM_LOG_LOCK:
-            items = [
-                {
-                    "webhook_id": w["webhook_id"],
-                    "name": w["name"],
-                    "provider": w["provider"],
-                    "url": w["url"],
-                    "created_at": w["created_at"],
-                }
-                for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
-            ]
+            items = list(_WEBHOOK_CONNECTORS.get(tenant_id, {}).values())
+    return items
+
+
+def _send_webhook_batch(connectors: list[dict[str, Any]], event_payload: dict[str, Any]) -> None:
+    for conn in connectors:
+        deliver_signed_webhook(
+            url=conn["url"],
+            secret_digest_or_key=conn["secret_digest"],
+            event_payload={**event_payload, "webhook_id": conn["webhook_id"], "provider": conn["provider"]},
+        )
+
+
+def _dispatch_detection_webhooks(tenant_id: str, detections: list[Any]) -> int:
+    high_sev = [d for d in detections if str(getattr(d, "severity", "")).lower() in {"high", "critical"}]
+    if not high_sev:
+        return 0
+    connectors = _load_tenant_webhooks(tenant_id)
+    if not connectors:
+        return 0
+    from threading import Thread
+
+    payload = {
+        "event": "phantomnet.siem.detection",
+        "tenant_id": tenant_id,
+        "detection_count": len(high_sev),
+        "detections": [
+            {
+                "rule_id": d.rule_id,
+                "title": d.title,
+                "severity": d.severity,
+                "mitre_technique": d.mitre_technique,
+            }
+            for d in high_sev[:10]
+        ],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    Thread(target=_send_webhook_batch, args=(connectors, payload), daemon=True).start()
+    return len(connectors)
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = [
+        {
+            "webhook_id": w["webhook_id"],
+            "name": w["name"],
+            "provider": w["provider"],
+            "url": w["url"],
+            "created_at": w["created_at"],
+        }
+        for w in _load_tenant_webhooks(tenant_id)
+    ]
     return {"tenant_id": tenant_id, "webhooks": items}
 
 
