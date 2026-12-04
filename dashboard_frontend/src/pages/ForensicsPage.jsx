@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FileCheck2, Link2, ShieldAlert } from 'lucide-react';
 
-import { anchorBlockchainAudit, verifyForensicCustody } from '@/services/enterprise.service';
+import {
+  anchorBlockchainAudit,
+  fetchBlockchainChain,
+  verifyForensicCustody,
+} from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const ForensicsPage = () => {
@@ -10,8 +14,21 @@ const ForensicsPage = () => {
   const [expectedSha256, setExpectedSha256] = useState('');
   const [result, setResult] = useState(null);
   const [anchoredBlock, setAnchoredBlock] = useState(null);
+  const [chainInfo, setChainInfo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchBlockchainChain()
+      .then((res) => {
+        if (active) setChainInfo(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleVerify = async (e) => {
     e.preventDefault();
@@ -42,6 +59,8 @@ const ForensicsPage = () => {
         payloadSha256: result.computed_sha256,
       });
       setAnchoredBlock(blk);
+      const refreshed = await fetchBlockchainChain();
+      setChainInfo(refreshed);
     } catch (err) {
       setError(err?.message || 'Unable to anchor evidence digest.');
     }
@@ -139,6 +158,32 @@ const ForensicsPage = () => {
           )}
         </section>
       </div>
+
+      {chainInfo && (
+        <section className="soc-card p-5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--soc-text)]">
+              Immutable Audit Chain ({chainInfo.length || 0} blocks)
+            </h2>
+            <StatusPill status={chainInfo.chain_valid ? 'ok' : 'critical'} />
+          </div>
+          {(chainInfo.blocks || []).length > 0 && (
+            <div className="mt-3 space-y-1.5 font-mono text-[11px]">
+              {chainInfo.blocks.slice(-5).reverse().map((blk) => (
+                <div
+                  key={`${blk.index}-${blk.block_hash}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--soc-line)] bg-[var(--soc-bg)] px-3 py-2"
+                >
+                  <span className="font-semibold text-[var(--soc-text)]">
+                    #{blk.index} · {blk.artifact_id} ({blk.category})
+                  </span>
+                  <span className="text-[var(--soc-muted)]">{blk.block_hash?.slice(0, 24)}...</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

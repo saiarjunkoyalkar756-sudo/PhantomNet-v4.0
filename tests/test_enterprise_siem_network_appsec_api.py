@@ -315,6 +315,41 @@ def test_webhook_test_endpoint_and_dns_ssrf_guard(monkeypatch):
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_blockchain_chain_tamper_detection():
+    from backend_api.gateway_service import enterprise_routes
+
+    fake_user = SimpleNamespace(tenant_id="tenant-tamper-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            b1 = client.post(
+                "/api/enterprise/blockchain/anchor",
+                json={"artifact_id": "art-1", "payload_sha256": "c" * 64, "category": "forensic_evidence"},
+            )
+            assert b1.status_code == 201
+
+            ok_chain = client.get("/api/enterprise/blockchain/chain")
+            assert ok_chain.status_code == 200
+            assert ok_chain.json()["data"]["chain_valid"] is True
+            assert ok_chain.json()["data"]["tampered_blocks"] == []
+
+            # Simulate tampering in stored block payload
+            with enterprise_routes._SIEM_LOG_LOCK:
+                enterprise_routes._AUDIT_CHAIN_BLOCKS["tenant-tamper-1"][0]["payload_sha256"] = "d" * 64
+
+            bad_chain = client.get("/api/enterprise/blockchain/chain")
+            assert bad_chain.status_code == 200
+            assert bad_chain.json()["data"]["chain_valid"] is False
+            assert 1 in bad_chain.json()["data"]["tampered_blocks"]
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_siem_evaluate_dispatches_webhook_on_high_severity_detection(monkeypatch):
     from backend_api.gateway_service import enterprise_routes
 
@@ -405,6 +440,41 @@ def test_persistent_segmentation_policies_and_webhook_formatting():
 
             deleted = client.delete(f"/api/enterprise/network/policies/{pid}")
             assert deleted.status_code == 200
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_blockchain_chain_tamper_detection():
+    from backend_api.gateway_service import enterprise_routes
+
+    fake_user = SimpleNamespace(tenant_id="tenant-tamper-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            b1 = client.post(
+                "/api/enterprise/blockchain/anchor",
+                json={"artifact_id": "art-1", "payload_sha256": "c" * 64, "category": "forensic_evidence"},
+            )
+            assert b1.status_code == 201
+
+            ok_chain = client.get("/api/enterprise/blockchain/chain")
+            assert ok_chain.status_code == 200
+            assert ok_chain.json()["data"]["chain_valid"] is True
+            assert ok_chain.json()["data"]["tampered_blocks"] == []
+
+            # Simulate tampering in stored block payload
+            with enterprise_routes._SIEM_LOG_LOCK:
+                enterprise_routes._AUDIT_CHAIN_BLOCKS["tenant-tamper-1"][0]["payload_sha256"] = "d" * 64
+
+            bad_chain = client.get("/api/enterprise/blockchain/chain")
+            assert bad_chain.status_code == 200
+            assert bad_chain.json()["data"]["chain_valid"] is False
+            assert 1 in bad_chain.json()["data"]["tampered_blocks"]
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
