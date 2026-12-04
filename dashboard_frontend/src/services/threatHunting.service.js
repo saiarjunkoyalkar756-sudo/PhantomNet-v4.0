@@ -9,4 +9,5 @@ export const fetchSavedHunts = () => request({ method: 'get', url: '/hunts/saved
 export const saveHunt = (payload) => request({ method: 'post', url: '/hunts/saved', data: payload });
 export const executeSavedHunt = (huntId) => request({ method: 'post', url: `/hunts/saved/${huntId}/execute` });
 export const fetchAutomatedHunts = () => request({ method: 'get', url: '/hunts/automated' });
-export const fetchHuntDashboardSummary = () => request({ method: 'get', url: '/dashboard/summary' });
+export const fetchHuntDashboardSummary = (timeRange = '1W') =>
+  request({ method: 'get', url: '/dashboard/summary', params: { time_range: timeRange } });

@@ -118,13 +118,58 @@ const AttackGraphPage = () => {
                 <StatusPill status={result.reachable ? 'high' : 'ok'} />
               </div>
               {result.reachable && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--soc-line)] p-3 font-mono">
-                  {(result.shortest_path || []).map((node, idx) => (
-                    <span key={node} className="inline-flex items-center gap-2">
-                      <span className="rounded border border-[var(--soc-line)] px-2 py-0.5">{node}</span>
-                      {idx < result.shortest_path.length - 1 && <ArrowRight size={12} />}
-                    </span>
-                  ))}
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-bg)] p-3">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--soc-muted)]">
+                      Attack Path Topology
+                    </p>
+                    <svg viewBox="0 0 640 160" className="h-40 w-full" role="img" aria-label="Attack path topology graph">
+                      <defs>
+                        <marker id="agArrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                          <path d="M0,0 L0,6 L7,3 z" fill="#ff6b6b" />
+                        </marker>
+                      </defs>
+                      {(result.shortest_path || []).map((node, idx, arr) => {
+                        const step = 540 / Math.max(1, arr.length - 1);
+                        const cx = arr.length === 1 ? 320 : 50 + idx * step;
+                        const cy = 80;
+                        const isFirst = idx === 0;
+                        const isLast = idx === arr.length - 1;
+                        const fill = isFirst ? '#69a7ff' : isLast ? '#ff6b6b' : '#48e1c1';
+                        return (
+                          <g key={node}>
+                            {idx < arr.length - 1 && (
+                              <line
+                                x1={cx + 26}
+                                y1={cy}
+                                x2={50 + (idx + 1) * step - 26}
+                                y2={cy}
+                                stroke="#ff6b6b"
+                                strokeWidth={2.2}
+                                strokeDasharray="5 3"
+                                markerEnd="url(#agArrow)"
+                              />
+                            )}
+                            <circle cx={cx} cy={cy} r={22} fill="rgba(13,17,24,0.95)" stroke={fill} strokeWidth={2.2} />
+                            <text x={cx} y={cy + 40} textAnchor="middle" fill="#e4e4e7" fontSize="11" fontFamily="monospace">
+                              {node}
+                            </text>
+                            <text x={cx} y={cy + 4} textAnchor="middle" fill={fill} fontSize="10" fontWeight="700">
+                              H{idx}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--soc-line)] p-3 font-mono">
+                    {(result.shortest_path || []).map((node, idx) => (
+                      <span key={node} className="inline-flex items-center gap-2">
+                        <span className="rounded border border-[var(--soc-line)] px-2 py-0.5">{node}</span>
+                        {idx < result.shortest_path.length - 1 && <ArrowRight size={12} />}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
               <div>

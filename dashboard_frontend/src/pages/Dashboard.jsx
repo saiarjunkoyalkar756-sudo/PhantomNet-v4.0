@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import Cookies from 'js-cookie';
 import {
   ArrowUpRight, ClipboardCheck, Cpu, Link2, Network, Play, RefreshCw, Shield, UsersRound, Wrench,
@@ -19,8 +20,21 @@ import PlatformHealthCard from '@/features/dashboard/PlatformHealthCard';
 import MitreCoverageCard from '@/features/dashboard/MitreCoverageCard';
 import RecentActivityFeed from '@/features/dashboard/RecentActivityFeed';
 
+const MotionDiv = motion.div;
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { staggerChildren: 0.06 } },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, y: 8 },
+  visible: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 260, damping: 20 } },
+};
+
 const Dashboard = () => {
   const [summary, setSummary] = useState(null);
+  const [timeRange, setTimeRange] = useState('1W');
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState(null);
 
@@ -49,10 +63,10 @@ const Dashboard = () => {
     }
   }, []);
 
-  const loadSummary = useCallback(async () => {
+  const loadSummary = useCallback(async (range = timeRange) => {
     setSummaryError(null);
     try {
-      const data = await fetchHuntDashboardSummary();
+      const data = await fetchHuntDashboardSummary(range);
       const nextHash = JSON.stringify(data || {});
       if (nextHash !== lastSummaryHash.current) {
         lastSummaryHash.current = nextHash;
@@ -66,7 +80,7 @@ const Dashboard = () => {
     } finally {
       setSummaryLoading(false);
     }
-  }, []);
+  }, [timeRange]);
 
   const loadRequests = useCallback(async () => {
     setRequestsError(null);
@@ -147,7 +161,12 @@ const Dashboard = () => {
   }, [loadSummary, loadRequests]);
 
   return (
-    <div className="soc-panel-enter mx-auto max-w-[1440px] space-y-5 p-4 md:p-6 lg:p-8">
+    <MotionDiv
+      variants={containerVariants}
+      initial="hidden"
+      animate="visible"
+      className="mx-auto max-w-[1440px] space-y-5 p-4 md:p-6 lg:p-8"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="soc-eyebrow">Command center</p>
@@ -304,13 +323,18 @@ const Dashboard = () => {
       />
 
       {/* 2. Main row: Alert trend (2/3) + Needs a decision (1/3) */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <MotionDiv variants={itemVariants} className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-8">
           <AlertVolumeTrend
             data={summary?.volume_trend || summary?.alert_trend || []}
             loading={summaryLoading}
             error={summaryError}
             onRetry={loadSummary}
+            timeRange={timeRange}
+            onTimeRangeChange={(next) => {
+              setTimeRange(next);
+              loadSummary(next);
+            }}
           />
         </div>
         <div className="xl:col-span-4">
@@ -321,7 +345,7 @@ const Dashboard = () => {
             onRetry={loadRequests}
           />
         </div>
-      </div>
+      </MotionDiv>
 
       {/* 3. Second row: Severity mix, Weekly heatmap, Platform health */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -360,7 +384,7 @@ const Dashboard = () => {
         error={summaryError}
         onRetry={loadSummary}
       />
-    </div>
+    </MotionDiv>
   );
 };
 
