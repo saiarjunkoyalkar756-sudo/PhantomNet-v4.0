@@ -1,13 +1,34 @@
 import { useEffect, useState } from 'react';
-import { ClipboardList, RefreshCw } from 'lucide-react';
+import { ClipboardList, Download, RefreshCw } from 'lucide-react';
 
-import { fetchEnterprisePostureSummary } from '@/services/enterprise.service';
+import {
+  exportComplianceAuditBundle,
+  fetchEnterprisePostureSummary,
+} from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const ComplianceReportingPage = () => {
   const [summary, setSummary] = useState(null);
+  const [exported, setExported] = useState(null);
   const [error, setError] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const handleExport = async () => {
+    setError(null);
+    try {
+      const res = await exportComplianceAuditBundle();
+      setExported(res);
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `phantomnet-compliance-audit-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err?.message || 'Unable to export compliance audit bundle.');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -38,15 +59,31 @@ const ComplianceReportingPage = () => {
             Live tenant-scoped telemetry across SIEM rules, agents, ingestion keys, and framework readiness.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setRefreshTick((t) => t + 1)}
-          className="inline-flex items-center gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 py-2 text-xs font-medium text-[var(--soc-text)]"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 rounded-lg bg-[var(--soc-blue)] px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
+          >
+            <Download size={14} />
+            Export Signed Audit Bundle
+          </button>
+          <button
+            type="button"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-3 py-2 text-xs font-medium text-[var(--soc-text)]"
+          >
+            <RefreshCw size={14} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {exported && (
+        <div className="rounded-lg border border-[var(--soc-sev-ok-border)] bg-[var(--soc-sev-ok-bg)] px-4 py-3 font-mono text-[11px]">
+          Exported SHA-256: {exported.bundle_sha256} · Anchored Block #{exported.audit_block?.index}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] px-4 py-3 text-xs text-[var(--soc-sev-critical)]">

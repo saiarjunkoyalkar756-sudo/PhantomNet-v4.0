@@ -254,3 +254,6 @@ export const ingestDeceptionEvent = async ({
       payload,
     }),
   );
+
+export const exportComplianceAuditBundle = async () =>
+  unwrap(await api.get('/enterprise/compliance/export'));

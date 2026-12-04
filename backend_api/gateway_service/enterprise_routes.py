@@ -1603,6 +1603,55 @@ async def list_deception_events(
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
 
 
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -1687,6 +1736,55 @@ async def list_deception_events(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}
 
 
 @router.get("/siem/logs")
@@ -2989,6 +3087,55 @@ async def list_deception_events(
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
 
 
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -3073,6 +3220,55 @@ async def list_deception_events(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}
 
 
 @router.post("/agents/heartbeat")
@@ -4253,6 +4449,55 @@ async def list_deception_events(
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
 
 
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}
+
+
 @router.post("/remediation/actions/{action_id}/rollback")
 async def rollback_remediation_action(
     action_id: str,
@@ -4337,3 +4582,52 @@ async def list_deception_events(
     tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
     events = _query_siem_events(tenant_id, "honeypot", "all", "", limit)
     return {"tenant_id": tenant_id, "count": len(events), "events": events}
+
+
+@router.get("/compliance/export")
+async def export_signed_compliance_bundle(current_user=Depends(_enterprise_read_auth)):
+    """Generate a SHA-256-hashed compliance & audit evidence bundle and anchor it on-chain."""
+    import hashlib
+    import json
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    siem_logs = _query_siem_events(tenant_id, "all", "all", "", 500)
+    rules = _get_tenant_rules(tenant_id)
+    keys = _TENANT_METERING.list_keys(tenant_id=tenant_id)
+    usage = _TENANT_METERING.get_usage(tenant_id=tenant_id)
+    policies = _load_tenant_segmentation_policies(tenant_id)
+    webhooks = _load_tenant_webhooks(tenant_id)
+    remediations = _load_remediation_actions(tenant_id)
+    chain_resp = await get_tenant_audit_chain(current_user=current_user)
+
+    soc2 = evaluate_compliance_framework(framework="soc2")
+    iso = evaluate_compliance_framework(framework="iso_27001")
+
+    bundle = {
+        "tenant_id": tenant_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "siem": {"recent_log_count": len(siem_logs), "active_rule_count": len(rules)},
+        "metering": {"active_ingestion_keys": sum(1 for k in keys if not k.revoked), "usage": usage},
+        "controls": {
+            "segmentation_policies": len(policies),
+            "webhook_connectors": len(webhooks),
+            "remediation_actions": len(remediations),
+        },
+        "audit_chain": {
+            "length": chain_resp["length"],
+            "chain_valid": chain_resp["chain_valid"],
+            "tampered_blocks": chain_resp["tampered_blocks"],
+        },
+        "frameworks": {
+            "soc2": {"score": soc2.score, "passed": soc2.passed_count, "total": soc2.total_controls},
+            "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
+        },
+    }
+    bundle_sha256 = hashlib.sha256(json.dumps(bundle, sort_keys=True).encode("utf-8")).hexdigest()
+    audit_block = _anchor_audit_block(
+        tenant_id=tenant_id,
+        artifact_id=f"compliance-export-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        payload_sha256=bundle_sha256,
+        category="compliance_audit_export",
+    )
+    return {"bundle": bundle, "bundle_sha256": bundle_sha256, "audit_block": audit_block}

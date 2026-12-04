@@ -419,6 +419,26 @@ def test_deception_honeypot_ingest_and_audit_chain():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_compliance_audit_export_and_blockchain_anchor():
+    fake_user = SimpleNamespace(tenant_id="tenant-exp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            exp = client.get("/api/enterprise/compliance/export")
+            assert exp.status_code == 200
+            data = exp.json()["data"]
+            assert len(data["bundle_sha256"]) == 64
+            assert data["audit_block"]["category"] == "compliance_audit_export"
+            assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -553,6 +573,26 @@ def test_deception_honeypot_ingest_and_audit_chain():
             ev_list = client.get("/api/enterprise/deception/events")
             assert ev_list.status_code == 200
             assert ev_list.json()["data"]["count"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_compliance_audit_export_and_blockchain_anchor():
+    fake_user = SimpleNamespace(tenant_id="tenant-exp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            exp = client.get("/api/enterprise/compliance/export")
+            assert exp.status_code == 200
+            data = exp.json()["data"]
+            assert len(data["bundle_sha256"]) == 64
+            assert data["audit_block"]["category"] == "compliance_audit_export"
+            assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
@@ -757,6 +797,26 @@ def test_deception_honeypot_ingest_and_audit_chain():
         gateway_main.app.dependency_overrides.pop(get_db, None)
 
 
+def test_compliance_audit_export_and_blockchain_anchor():
+    fake_user = SimpleNamespace(tenant_id="tenant-exp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            exp = client.get("/api/enterprise/compliance/export")
+            assert exp.status_code == 200
+            data = exp.json()["data"]
+            assert len(data["bundle_sha256"]) == 64
+            assert data["audit_block"]["category"] == "compliance_audit_export"
+            assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
 def test_blockchain_chain_tamper_detection():
     from backend_api.gateway_service import enterprise_routes
 
@@ -891,6 +951,26 @@ def test_deception_honeypot_ingest_and_audit_chain():
             ev_list = client.get("/api/enterprise/deception/events")
             assert ev_list.status_code == 200
             assert ev_list.json()["data"]["count"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+def test_compliance_audit_export_and_blockchain_anchor():
+    fake_user = SimpleNamespace(tenant_id="tenant-exp-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            exp = client.get("/api/enterprise/compliance/export")
+            assert exp.status_code == 200
+            data = exp.json()["data"]
+            assert len(data["bundle_sha256"]) == 64
+            assert data["audit_block"]["category"] == "compliance_audit_export"
+            assert data["bundle"]["frameworks"]["soc2"]["score"] >= 0
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
