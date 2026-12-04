@@ -1390,3 +1390,69 @@ def test_siem_cross_source_detection_correlation():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_misp_stix_threat_intel_ingestion_and_siem_enrichment():
+    fake_user = SimpleNamespace(tenant_id="tenant-phase5-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            misp_res = client.post(
+                "/api/enterprise/threat-intel/feeds/misp",
+                json={
+                    "Event": {
+                        "Tag": [{"name": "tlp:amber"}, {"name": "c2"}],
+                        "Attribute": [
+                            {"type": "ip-dst", "value": "198.51.100.88", "confidence": 95},
+                            {"type": "ja3-fingerprint-md5", "value": "e7d705a3286e19ea42f587b344ee6865"},
+                        ],
+                    }
+                },
+            )
+            assert misp_res.status_code == 200
+            assert misp_res.json()["data"]["ingested_count"] == 2
+
+            stix_res = client.post(
+                "/api/enterprise/threat-intel/feeds/stix?source=taxii2",
+                json={
+                    "type": "bundle",
+                    "objects": [
+                        {
+                            "type": "indicator",
+                            "labels": ["malicious-activity"],
+                            "confidence": 90,
+                            "pattern": "[domain-name:value = 'c2.badactor.example']",
+                        }
+                    ],
+                },
+            )
+            assert stix_res.status_code == 200
+            assert stix_res.json()["data"]["ingested_count"] == 1
+
+            list_res = client.get("/api/enterprise/threat-intel/indicators")
+            assert list_res.status_code == 200
+            assert list_res.json()["data"]["count"] == 3
+
+            # Enrich Suricata EVE TLS + DNS events against ingested MISP + STIX/TAXII IOCs
+            eve_tls = (
+                '{"timestamp":"2026-12-04T12:00:01.000000+0000","event_type":"tls",'
+                '"src_ip":"10.0.1.15","dest_ip":"198.51.100.88","dest_port":443,'
+                '"tls":{"sni":"c2.badactor.example","version":"TLS 1.2","ja3":{"hash":"e7d705a3286e19ea42f587b344ee6865"}}}'
+            )
+            eval_res = client.post(
+                "/api/enterprise/siem/evaluate",
+                json={"records": [eve_tls], "persist": False},
+            )
+            assert eval_res.status_code == 200
+            edata = eval_res.json()["data"]
+            assert edata["threat_intel_hit_count"] == 3
+            matched = {h["indicator"] for h in edata["threat_intel_hits"]}
+            assert matched == {"198.51.100.88", "c2.badactor.example", "e7d705a3286e19ea42f587b344ee6865"}
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)

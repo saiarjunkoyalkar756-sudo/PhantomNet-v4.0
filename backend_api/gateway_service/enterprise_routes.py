@@ -67,7 +67,12 @@ from backend_api.siem_ingest_service.rule_engine import (
     SiemRuleEngine,
     normalize_log_record,
 )
-from backend_api.threat_intelligence_service.ioc_analyzer import assess_ioc
+from backend_api.threat_intelligence_service.ioc_analyzer import (
+    ThreatIntelStore,
+    assess_ioc,
+    parse_misp_event_attributes,
+    parse_stix2_bundle,
+)
 from backend_api.vulnerability_scanner_service.package_auditor import PackageDependency, audit_dependencies
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise-soc"])
@@ -84,6 +89,7 @@ _REMEDIATION_ACTIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _NETWORK_TRAFFIC_SNAPSHOTS: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=200))
 _SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
+_THREAT_INTEL_STORE = ThreatIntelStore()
 _SIEM_TABLE_READY = False
 _INGEST_REPLAY_CACHE: dict[str, float] = {}
 _CORRELATION_EVENT_BUFFER: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=500))
@@ -112,6 +118,34 @@ def _run_correlation_for_tenant(tenant_id: str, new_events: list[NormalizedSiemE
     with _SIEM_LOG_LOCK:
         _CORRELATED_INCIDENTS[tenant_id] = serialized
     return serialized
+
+
+def _enrich_events_with_threat_intel(tenant_id: str, events: list[NormalizedSiemEvent]) -> list[dict[str, Any]]:
+    hits: list[dict[str, Any]] = []
+    for ev in events:
+        attrs = ev.attributes or {}
+        candidates = [
+            ev.src_ip,
+            attrs.get("dest_ip"),
+            attrs.get("sni"),
+            attrs.get("dns_query"),
+            attrs.get("ja3_hash"),
+            attrs.get("sha256_after"),
+        ]
+        for ind in _THREAT_INTEL_STORE.match_candidates(tenant_id, candidates):
+            hits.append(
+                {
+                    "indicator": ind.indicator,
+                    "ioc_type": ind.ioc_type,
+                    "source": ind.source,
+                    "confidence": ind.confidence,
+                    "tags": list(ind.tags),
+                    "mitre_technique": ind.mitre_technique,
+                    "event_type": ev.event_type,
+                    "source_format": ev.source_format,
+                }
+            )
+    return hits
 
 
 def _claim_ephemeral_token(namespace: str, token_key: str, ttl_seconds: int) -> bool:
@@ -1109,6 +1143,7 @@ async def evaluate_siem_logs(
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     correlations = _run_correlation_for_tenant(tenant_id, events)
+    threat_intel_hits = _enrich_events_with_threat_intel(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     if payload.persist and any(str(getattr(d, "severity", "")).lower() == "critical" for d in detections):
         import hashlib
@@ -1130,6 +1165,8 @@ async def evaluate_siem_logs(
         "detection_count": len(detections),
         "correlation_count": len(correlations),
         "correlations": correlations,
+        "threat_intel_hit_count": len(threat_intel_hits),
+        "threat_intel_hits": threat_intel_hits,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
@@ -1156,6 +1193,73 @@ async def list_siem_correlations(current_user=Depends(_enterprise_read_auth)):
         "tenant_id": tenant_id,
         "correlation_count": len(items),
         "correlations": items,
+    }
+
+
+@router.post("/threat-intel/feeds/misp")
+async def ingest_misp_threat_feed(
+    payload: dict[str, Any],
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Ingest MISP Event JSON attributes into the tenant's ThreatIntelStore."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    indicators = parse_misp_event_attributes(tenant_id, payload)
+    count = _THREAT_INTEL_STORE.ingest(tenant_id, indicators)
+    return {
+        "tenant_id": tenant_id,
+        "source": "misp",
+        "ingested_count": count,
+        "indicators": [
+            {"indicator": i.indicator, "ioc_type": i.ioc_type, "confidence": i.confidence, "tags": list(i.tags)}
+            for i in indicators
+        ],
+    }
+
+
+@router.post("/threat-intel/feeds/stix")
+async def ingest_stix_threat_feed(
+    payload: dict[str, Any],
+    source: str = Query(default="stix2"),
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Ingest a STIX 2.1 / TAXII 2.1 JSON bundle into the tenant's ThreatIntelStore."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    indicators = parse_stix2_bundle(tenant_id, payload, source=source)
+    count = _THREAT_INTEL_STORE.ingest(tenant_id, indicators)
+    return {
+        "tenant_id": tenant_id,
+        "source": source,
+        "ingested_count": count,
+        "indicators": [
+            {"indicator": i.indicator, "ioc_type": i.ioc_type, "confidence": i.confidence, "tags": list(i.tags)}
+            for i in indicators
+        ],
+    }
+
+
+@router.get("/threat-intel/indicators")
+async def list_threat_intel_indicators(
+    source: str | None = Query(default=None),
+    current_user=Depends(_enterprise_read_auth),
+):
+    """List ingested MISP / STIX / TAXII indicators for the authenticated tenant."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = _THREAT_INTEL_STORE.list_indicators(tenant_id, source=source)
+    return {
+        "tenant_id": tenant_id,
+        "count": len(items),
+        "indicators": [
+            {
+                "indicator": i.indicator,
+                "ioc_type": i.ioc_type,
+                "source": i.source,
+                "confidence": i.confidence,
+                "tags": list(i.tags),
+                "mitre_technique": i.mitre_technique,
+                "ingested_at": i.ingested_at,
+            }
+            for i in items
+        ],
     }
 
 
@@ -2732,6 +2836,7 @@ async def ship_siem_logs_with_ingest_key(
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     correlations = _run_correlation_for_tenant(tenant_id, events)
+    threat_intel_hits = _enrich_events_with_threat_intel(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
@@ -2740,6 +2845,8 @@ async def ship_siem_logs_with_ingest_key(
         "detection_count": len(detections),
         "correlation_count": len(correlations),
         "correlations": correlations,
+        "threat_intel_hit_count": len(threat_intel_hits),
+        "threat_intel_hits": threat_intel_hits,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
@@ -4204,6 +4311,7 @@ async def ship_siem_logs_with_ingest_key(
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
     correlations = _run_correlation_for_tenant(tenant_id, events)
+    threat_intel_hits = _enrich_events_with_threat_intel(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
     return {
         "tenant_id": tenant_id,
@@ -4212,6 +4320,8 @@ async def ship_siem_logs_with_ingest_key(
         "detection_count": len(detections),
         "correlation_count": len(correlations),
         "correlations": correlations,
+        "threat_intel_hit_count": len(threat_intel_hits),
+        "threat_intel_hits": threat_intel_hits,
         "webhook_dispatched_count": dispatched,
         "detections": [
             {
