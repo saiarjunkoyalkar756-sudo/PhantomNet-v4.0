@@ -801,6 +801,180 @@
         }
       }
     },
+    "/api/enterprise/network/tls-scan": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Analyze Tls And Port Scans",
+        "operationId": "analyze_tls_and_port_scans_api_enterprise_network_tls_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TlsScanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/security/webhook-verify": {
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Verify Enterprise Webhook Hmac",
+        "operationId": "verify_enterprise_webhook_hmac_api_enterprise_security_webhook_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/integrations/webhooks": {
+      "get": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "List Enterprise Webhooks",
+        "operationId": "list_enterprise_webhooks_api_enterprise_integrations_webhooks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Register Enterprise Webhook",
+        "operationId": "register_enterprise_webhook_api_enterprise_integrations_webhooks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/integrations/webhooks/{webhook_id}": {
+      "delete": {
+        "tags": [
+          "enterprise-soc"
+        ],
+        "summary": "Delete Enterprise Webhook",
+        "operationId": "delete_enterprise_webhook_api_enterprise_integrations_webhooks__webhook_id__delete",
+        "parameters": [
+          {
+            "name": "webhook_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Webhook Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/enterprise/siem/logs": {
       "get": {
         "tags": [
@@ -2062,6 +2236,29 @@
         "type": "object",
         "title": "NetworkAnalyzeRequest"
       },
+      "PortProbeInput": {
+        "properties": {
+          "src_ip": {
+            "type": "string",
+            "title": "Src Ip"
+          },
+          "dst_ip": {
+            "type": "string",
+            "title": "Dst Ip"
+          },
+          "dst_port": {
+            "type": "integer",
+            "title": "Dst Port"
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_ip",
+          "dst_ip",
+          "dst_port"
+        ],
+        "title": "PortProbeInput"
+      },
       "SandboxAnalyzeRequest": {
         "properties": {
           "artifact_name": {
@@ -2167,6 +2364,69 @@
           "indicator"
         ],
         "title": "ThreatIocLookupRequest"
+      },
+      "TlsScanRequest": {
+        "properties": {
+          "tls_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/TlsSessionInput"
+            },
+            "type": "array",
+            "title": "Tls Sessions"
+          },
+          "port_probes": {
+            "items": {
+              "$ref": "#/components/schemas/PortProbeInput"
+            },
+            "type": "array",
+            "title": "Port Probes"
+          }
+        },
+        "type": "object",
+        "title": "TlsScanRequest"
+      },
+      "TlsSessionInput": {
+        "properties": {
+          "src_ip": {
+            "type": "string",
+            "title": "Src Ip"
+          },
+          "dst_ip": {
+            "type": "string",
+            "title": "Dst Ip"
+          },
+          "dst_port": {
+            "type": "integer",
+            "title": "Dst Port",
+            "default": 443
+          },
+          "ja3_hash": {
+            "type": "string",
+            "title": "Ja3 Hash",
+            "default": ""
+          },
+          "tls_version": {
+            "type": "string",
+            "title": "Tls Version",
+            "default": "TLSv1.3"
+          },
+          "sni": {
+            "type": "string",
+            "title": "Sni",
+            "default": ""
+          },
+          "self_signed": {
+            "type": "boolean",
+            "title": "Self Signed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "src_ip",
+          "dst_ip"
+        ],
+        "title": "TlsSessionInput"
       },
       "TriageRequest": {
         "properties": {
@@ -2285,6 +2545,70 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WebhookRegisterRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": "slack"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Url"
+          },
+          "signing_secret": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Signing Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "signing_secret"
+        ],
+        "title": "WebhookRegisterRequest"
+      },
+      "WebhookVerifyRequest": {
+        "properties": {
+          "secret": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 4,
+            "title": "Secret"
+          },
+          "payload": {
+            "type": "string",
+            "title": "Payload"
+          },
+          "timestamp": {
+            "type": "integer",
+            "title": "Timestamp"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature"
+          }
+        },
+        "type": "object",
+        "required": [
+          "secret",
+          "payload",
+          "timestamp",
+          "signature"
+        ],
+        "title": "WebhookVerifyRequest"
       }
     }
   }

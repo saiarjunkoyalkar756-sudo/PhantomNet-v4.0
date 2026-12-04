@@ -21,8 +21,19 @@ from backend_api.networking.telemetry_analyzer import (
     NetworkTelemetryAnalyzer,
     SegmentationRule,
 )
+from backend_api.networking.tls_pcap_inspector import (
+    PortProbeRecord,
+    TlsSessionRecord,
+    detect_port_scans,
+    inspect_tls_sessions,
+)
 from backend_api.sandbox_service.static_analyzer import inspect_artifact_statically
 from backend_api.security.appsec_posture import ApiEndpointSpec, AppSecPostureEngine
+from backend_api.security.webhook_guard import (
+    sign_webhook_payload,
+    validate_outbound_webhook_url,
+    verify_webhook_signature,
+)
 from backend_api.iam_service.policy import require_capability
 from backend_api.shared.database import (
     AgentInventoryRow,
@@ -51,6 +62,7 @@ _SIEM_LOG_LOCK = Lock()
 _SIEM_LOG_STORE: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=5000))
 _CUSTOM_SIEM_RULES: dict[str, dict[str, SiemRule]] = defaultdict(dict)
 _AGENT_INVENTORY: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+_WEBHOOK_CONNECTORS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _SIEM_TABLE_READY = False
 
@@ -335,6 +347,41 @@ class DependencyAuditRequest(BaseModel):
     dependencies: list[DependencyInput] = Field(default_factory=list)
 
 
+class TlsSessionInput(BaseModel):
+    src_ip: str
+    dst_ip: str
+    dst_port: int = 443
+    ja3_hash: str = ""
+    tls_version: str = "TLSv1.3"
+    sni: str = ""
+    self_signed: bool = False
+
+
+class PortProbeInput(BaseModel):
+    src_ip: str
+    dst_ip: str
+    dst_port: int
+
+
+class TlsScanRequest(BaseModel):
+    tls_sessions: list[TlsSessionInput] = Field(default_factory=list)
+    port_probes: list[PortProbeInput] = Field(default_factory=list)
+
+
+class WebhookVerifyRequest(BaseModel):
+    secret: str = Field(min_length=4, max_length=256)
+    payload: str
+    timestamp: int
+    signature: str
+
+
+class WebhookRegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    provider: str = "slack"  # slack | pagerduty | teams | custom_webhook
+    url: str = Field(min_length=10, max_length=500)
+    signing_secret: str = Field(min_length=8, max_length=256)
+
+
 @router.post("/network/analyze")
 async def analyze_network_telemetry(
     payload: NetworkAnalyzeRequest,
@@ -498,6 +545,129 @@ async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_a
             "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
         },
     }
+
+
+@router.post("/network/tls-scan")
+async def analyze_tls_and_port_scans(
+    payload: TlsScanRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    tls_findings = inspect_tls_sessions(
+        [
+            TlsSessionRecord(
+                tenant_id=tenant_id,
+                src_ip=s.src_ip,
+                dst_ip=s.dst_ip,
+                dst_port=s.dst_port,
+                ja3_hash=s.ja3_hash,
+                tls_version=s.tls_version,
+                sni=s.sni,
+                self_signed=s.self_signed,
+            )
+            for s in payload.tls_sessions
+        ]
+    )
+    scan_findings = detect_port_scans(
+        [
+            PortProbeRecord(
+                tenant_id=tenant_id,
+                src_ip=p.src_ip,
+                dst_ip=p.dst_ip,
+                dst_port=p.dst_port,
+            )
+            for p in payload.port_probes
+        ]
+    )
+    all_findings = tls_findings + scan_findings
+    return {
+        "tenant_id": tenant_id,
+        "finding_count": len(all_findings),
+        "findings": [asdict(f) for f in all_findings],
+    }
+
+
+@router.post("/security/webhook-verify")
+async def verify_enterprise_webhook_hmac(
+    payload: WebhookVerifyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    valid = verify_webhook_signature(
+        secret=payload.secret,
+        payload_bytes=payload.payload.encode("utf-8"),
+        timestamp=payload.timestamp,
+        signature=payload.signature,
+    )
+    return {"tenant_id": tenant_id, "valid": valid}
+
+
+@router.post("/integrations/webhooks", status_code=201)
+async def register_enterprise_webhook(
+    payload: WebhookRegisterRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    ok, reason = validate_outbound_webhook_url(payload.url)
+    if not ok:
+        raise HTTPException(status_code=400, detail=reason)
+
+    import hashlib
+    import secrets
+
+    webhook_id = f"wh-{secrets.token_hex(6)}"
+    secret_digest = hashlib.sha256(payload.signing_secret.encode("utf-8")).hexdigest()
+    ts, sample_sig = sign_webhook_payload(secret=payload.signing_secret, payload_bytes=b'{"event":"ping"}')
+    record = {
+        "webhook_id": webhook_id,
+        "tenant_id": tenant_id,
+        "name": payload.name.strip(),
+        "provider": payload.provider.strip().lower(),
+        "url": payload.url.strip(),
+        "secret_digest": secret_digest,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _SIEM_LOG_LOCK:
+        _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    return {
+        "tenant_id": tenant_id,
+        "webhook_id": webhook_id,
+        "name": record["name"],
+        "provider": record["provider"],
+        "url": record["url"],
+        "sample_timestamp": ts,
+        "sample_signature": sample_sig,
+    }
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        items = [
+            {
+                "webhook_id": w["webhook_id"],
+                "name": w["name"],
+                "provider": w["provider"],
+                "url": w["url"],
+                "created_at": w["created_at"],
+            }
+            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+        ]
+    return {"tenant_id": tenant_id, "webhooks": items}
+
+
+@router.delete("/integrations/webhooks/{webhook_id}")
+async def delete_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+    if not removed:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+    return {"tenant_id": tenant_id, "deleted": webhook_id}
 
 
 @router.get("/siem/logs")
@@ -1014,6 +1184,129 @@ async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_a
     }
 
 
+@router.post("/network/tls-scan")
+async def analyze_tls_and_port_scans(
+    payload: TlsScanRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    tls_findings = inspect_tls_sessions(
+        [
+            TlsSessionRecord(
+                tenant_id=tenant_id,
+                src_ip=s.src_ip,
+                dst_ip=s.dst_ip,
+                dst_port=s.dst_port,
+                ja3_hash=s.ja3_hash,
+                tls_version=s.tls_version,
+                sni=s.sni,
+                self_signed=s.self_signed,
+            )
+            for s in payload.tls_sessions
+        ]
+    )
+    scan_findings = detect_port_scans(
+        [
+            PortProbeRecord(
+                tenant_id=tenant_id,
+                src_ip=p.src_ip,
+                dst_ip=p.dst_ip,
+                dst_port=p.dst_port,
+            )
+            for p in payload.port_probes
+        ]
+    )
+    all_findings = tls_findings + scan_findings
+    return {
+        "tenant_id": tenant_id,
+        "finding_count": len(all_findings),
+        "findings": [asdict(f) for f in all_findings],
+    }
+
+
+@router.post("/security/webhook-verify")
+async def verify_enterprise_webhook_hmac(
+    payload: WebhookVerifyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    valid = verify_webhook_signature(
+        secret=payload.secret,
+        payload_bytes=payload.payload.encode("utf-8"),
+        timestamp=payload.timestamp,
+        signature=payload.signature,
+    )
+    return {"tenant_id": tenant_id, "valid": valid}
+
+
+@router.post("/integrations/webhooks", status_code=201)
+async def register_enterprise_webhook(
+    payload: WebhookRegisterRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    ok, reason = validate_outbound_webhook_url(payload.url)
+    if not ok:
+        raise HTTPException(status_code=400, detail=reason)
+
+    import hashlib
+    import secrets
+
+    webhook_id = f"wh-{secrets.token_hex(6)}"
+    secret_digest = hashlib.sha256(payload.signing_secret.encode("utf-8")).hexdigest()
+    ts, sample_sig = sign_webhook_payload(secret=payload.signing_secret, payload_bytes=b'{"event":"ping"}')
+    record = {
+        "webhook_id": webhook_id,
+        "tenant_id": tenant_id,
+        "name": payload.name.strip(),
+        "provider": payload.provider.strip().lower(),
+        "url": payload.url.strip(),
+        "secret_digest": secret_digest,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _SIEM_LOG_LOCK:
+        _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    return {
+        "tenant_id": tenant_id,
+        "webhook_id": webhook_id,
+        "name": record["name"],
+        "provider": record["provider"],
+        "url": record["url"],
+        "sample_timestamp": ts,
+        "sample_signature": sample_sig,
+    }
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        items = [
+            {
+                "webhook_id": w["webhook_id"],
+                "name": w["name"],
+                "provider": w["provider"],
+                "url": w["url"],
+                "created_at": w["created_at"],
+            }
+            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+        ]
+    return {"tenant_id": tenant_id, "webhooks": items}
+
+
+@router.delete("/integrations/webhooks/{webhook_id}")
+async def delete_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+    if not removed:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+    return {"tenant_id": tenant_id, "deleted": webhook_id}
+
+
 @router.post("/agents/heartbeat")
 async def record_enterprise_agent_heartbeat(
     payload: AgentHeartbeatRequest,
@@ -1403,3 +1696,126 @@ async def get_enterprise_posture_summary(current_user=Depends(_enterprise_read_a
             "iso_27001": {"score": iso.score, "passed": iso.passed_count, "total": iso.total_controls},
         },
     }
+
+
+@router.post("/network/tls-scan")
+async def analyze_tls_and_port_scans(
+    payload: TlsScanRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    tls_findings = inspect_tls_sessions(
+        [
+            TlsSessionRecord(
+                tenant_id=tenant_id,
+                src_ip=s.src_ip,
+                dst_ip=s.dst_ip,
+                dst_port=s.dst_port,
+                ja3_hash=s.ja3_hash,
+                tls_version=s.tls_version,
+                sni=s.sni,
+                self_signed=s.self_signed,
+            )
+            for s in payload.tls_sessions
+        ]
+    )
+    scan_findings = detect_port_scans(
+        [
+            PortProbeRecord(
+                tenant_id=tenant_id,
+                src_ip=p.src_ip,
+                dst_ip=p.dst_ip,
+                dst_port=p.dst_port,
+            )
+            for p in payload.port_probes
+        ]
+    )
+    all_findings = tls_findings + scan_findings
+    return {
+        "tenant_id": tenant_id,
+        "finding_count": len(all_findings),
+        "findings": [asdict(f) for f in all_findings],
+    }
+
+
+@router.post("/security/webhook-verify")
+async def verify_enterprise_webhook_hmac(
+    payload: WebhookVerifyRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    valid = verify_webhook_signature(
+        secret=payload.secret,
+        payload_bytes=payload.payload.encode("utf-8"),
+        timestamp=payload.timestamp,
+        signature=payload.signature,
+    )
+    return {"tenant_id": tenant_id, "valid": valid}
+
+
+@router.post("/integrations/webhooks", status_code=201)
+async def register_enterprise_webhook(
+    payload: WebhookRegisterRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    ok, reason = validate_outbound_webhook_url(payload.url)
+    if not ok:
+        raise HTTPException(status_code=400, detail=reason)
+
+    import hashlib
+    import secrets
+
+    webhook_id = f"wh-{secrets.token_hex(6)}"
+    secret_digest = hashlib.sha256(payload.signing_secret.encode("utf-8")).hexdigest()
+    ts, sample_sig = sign_webhook_payload(secret=payload.signing_secret, payload_bytes=b'{"event":"ping"}')
+    record = {
+        "webhook_id": webhook_id,
+        "tenant_id": tenant_id,
+        "name": payload.name.strip(),
+        "provider": payload.provider.strip().lower(),
+        "url": payload.url.strip(),
+        "secret_digest": secret_digest,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _SIEM_LOG_LOCK:
+        _WEBHOOK_CONNECTORS[tenant_id][webhook_id] = record
+    return {
+        "tenant_id": tenant_id,
+        "webhook_id": webhook_id,
+        "name": record["name"],
+        "provider": record["provider"],
+        "url": record["url"],
+        "sample_timestamp": ts,
+        "sample_signature": sample_sig,
+    }
+
+
+@router.get("/integrations/webhooks")
+async def list_enterprise_webhooks(current_user=Depends(_enterprise_read_auth)):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        items = [
+            {
+                "webhook_id": w["webhook_id"],
+                "name": w["name"],
+                "provider": w["provider"],
+                "url": w["url"],
+                "created_at": w["created_at"],
+            }
+            for w in _WEBHOOK_CONNECTORS.get(tenant_id, {}).values()
+        ]
+    return {"tenant_id": tenant_id, "webhooks": items}
+
+
+@router.delete("/integrations/webhooks/{webhook_id}")
+async def delete_enterprise_webhook(
+    webhook_id: str,
+    current_user=Depends(_enterprise_read_auth),
+):
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        removed = _WEBHOOK_CONNECTORS.get(tenant_id, {}).pop(webhook_id, None) is not None
+    if not removed:
+        raise HTTPException(status_code=404, detail="Webhook integration not found")
+    return {"tenant_id": tenant_id, "deleted": webhook_id}

@@ -196,5 +196,51 @@ def test_enterprise_network_appsec_siem_and_ai_triage_endpoints():
             summary_resp = client.get("/api/enterprise/posture/summary")
             assert summary_resp.status_code == 200
             assert summary_resp.json()["data"]["siem"]["active_rule_count"] >= 3
+
+            tls_resp = client.post(
+                "/api/enterprise/network/tls-scan",
+                json={
+                    "tls_sessions": [
+                        {
+                            "src_ip": "10.0.1.5",
+                            "dst_ip": "198.51.100.77",
+                            "ja3_hash": "e7d705a3286e19ea42f587b344ee6865",
+                            "tls_version": "TLSv1.0",
+                        }
+                    ]
+                },
+            )
+            assert tls_resp.status_code == 200
+            assert tls_resp.json()["data"]["finding_count"] == 2
+
+            ssrf_wh = client.post(
+                "/api/enterprise/integrations/webhooks",
+                json={
+                    "name": "bad-ssrf",
+                    "provider": "custom_webhook",
+                    "url": "http://169.254.169.254/latest/meta-data/",
+                    "signing_secret": "secret-key-1234",
+                },
+            )
+            assert ssrf_wh.status_code == 400
+
+            good_wh = client.post(
+                "/api/enterprise/integrations/webhooks",
+                json={
+                    "name": "soc-slack",
+                    "provider": "slack",
+                    "url": "https://hooks.slack.com/services/T000/B000/XXXX",
+                    "signing_secret": "secret-key-1234",
+                },
+            )
+            assert good_wh.status_code == 201
+            wh_id = good_wh.json()["data"]["webhook_id"]
+
+            list_wh = client.get("/api/enterprise/integrations/webhooks")
+            assert list_wh.status_code == 200
+            assert any(w["webhook_id"] == wh_id for w in list_wh.json()["data"]["webhooks"])
+
+            del_wh = client.delete(f"/api/enterprise/integrations/webhooks/{wh_id}")
+            assert del_wh.status_code == 200
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
