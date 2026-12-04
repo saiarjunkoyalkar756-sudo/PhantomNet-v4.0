@@ -59,6 +59,7 @@ from backend_api.shared.database import (
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
 from backend_api.siem_ingest_service.clickhouse_sink import CLICKHOUSE_SCHEMA_SQL, ClickHouseEventSink
+from backend_api.soar_engine.playbooks import DEFAULT_SOAR_PLAYBOOKS, build_soar_ticket_payload
 from backend_api.siem_ingest_service.rule_engine import (
     CorrelatedIncident,
     DEFAULT_ENTERPRISE_RULES,
@@ -92,6 +93,7 @@ _SERVER_INTEGRATIONS: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
 _TENANT_METERING = TenantMeteringStore()
 _THREAT_INTEL_STORE = ThreatIntelStore()
 _CLICKHOUSE_SINK = ClickHouseEventSink()
+_SOAR_EXECUTIONS: dict[str, list[dict[str, Any]]] = defaultdict(list)
 _SIEM_TABLE_READY = False
 _INGEST_REPLAY_CACHE: dict[str, float] = {}
 _CORRELATION_EVENT_BUFFER: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=500))
@@ -1212,6 +1214,137 @@ async def get_clickhouse_analytics_schema(current_user=Depends(_enterprise_read_
         "table": _CLICKHOUSE_SINK.table,
         "schema_sql": CLICKHOUSE_SCHEMA_SQL,
     }
+
+
+class SoarPlaybookExecuteRequest(BaseModel):
+    target: str = Field(min_length=1, max_length=128)
+    provider: str = Field(default="jira", min_length=2, max_length=32)
+    webhook_url: str | None = None
+    signing_secret: str | None = None
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    dry_run: bool = False
+
+
+@router.get("/soar/playbooks")
+async def list_soar_playbooks(current_user=Depends(_enterprise_read_auth)):
+    """List declarative approval-bound SOAR playbooks."""
+    return {
+        "playbooks": [
+            {
+                "playbook_id": pb.playbook_id,
+                "name": pb.name,
+                "description": pb.description,
+                "recommended_action": pb.recommended_action,
+                "trigger_rule_ids": list(pb.trigger_rule_ids),
+                "trigger_correlation_ids": list(pb.trigger_correlation_ids),
+                "requires_human_approval": pb.requires_human_approval,
+                "steps": list(pb.steps),
+            }
+            for pb in DEFAULT_SOAR_PLAYBOOKS.values()
+        ]
+    }
+
+
+@router.post("/soar/playbooks/{playbook_id}/execute", status_code=201)
+async def execute_soar_playbook(
+    playbook_id: str,
+    payload: SoarPlaybookExecuteRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Execute a governed SOAR playbook: validates SSRF, queues approval-bound remediation, and anchors audit."""
+    import secrets
+
+    pb = DEFAULT_SOAR_PLAYBOOKS.get(playbook_id)
+    if not pb:
+        raise HTTPException(status_code=404, detail="SOAR playbook not found")
+    if payload.webhook_url:
+        ok_url, reason = validate_outbound_webhook_url(payload.webhook_url)
+        if not ok_url:
+            raise HTTPException(status_code=400, detail=f"Blocked webhook URL: {reason}")
+
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    operator = str(getattr(current_user, "username", None) or "operator")
+    action_id = "dry-run"
+    if not payload.dry_run:
+        action_id = f"rem-{secrets.token_hex(6)}"
+        record = {
+            "action_id": action_id,
+            "tenant_id": tenant_id,
+            "agent_id": payload.target.strip(),
+            "action_type": pb.recommended_action,
+            "reason": f"SOAR playbook {pb.playbook_id} triggered",
+            "status": "pending_approval",
+            "requested_by": operator,
+            "approved_by": None,
+            "audit_block_hash": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            _ensure_siem_tables()
+            db = SessionLocal()
+            try:
+                db.add(
+                    RemediationActionRow(
+                        action_id=action_id,
+                        tenant_id=tenant_id,
+                        agent_id=record["agent_id"],
+                        action_type=pb.recommended_action,
+                        reason=record["reason"],
+                        status="pending_approval",
+                        requested_by=operator,
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
+        with _SIEM_LOG_LOCK:
+            _REMEDIATION_ACTIONS[tenant_id][action_id] = record
+
+    ticket = build_soar_ticket_payload(
+        tenant_id=tenant_id,
+        playbook=pb,
+        target=payload.target.strip(),
+        provider=payload.provider.strip().lower(),
+        evidence=payload.evidence,
+        remediation_action_id=action_id,
+    )
+    delivery: dict[str, Any] | None = None
+    if payload.webhook_url and not payload.dry_run:
+        delivery = deliver_signed_webhook(
+            url=payload.webhook_url,
+            payload=ticket,
+            signing_secret=payload.signing_secret or "phantomnet-soar-secret",
+        )
+    audit_block: dict[str, Any] | None = None
+    if not payload.dry_run:
+        audit_block = _anchor_audit_block(
+            tenant_id=tenant_id,
+            artifact_id=ticket["execution_id"],
+            payload_sha256=ticket["payload_sha256"],
+            category="soar_playbook_execution",
+        )
+        with _SIEM_LOG_LOCK:
+            _SOAR_EXECUTIONS[tenant_id].append(ticket)
+    return {
+        "tenant_id": tenant_id,
+        "dry_run": payload.dry_run,
+        "remediation_action_id": action_id,
+        "requires_human_approval": pb.requires_human_approval,
+        "execution": ticket,
+        "webhook_delivery": delivery,
+        "audit_block": audit_block,
+    }
+
+
+@router.get("/soar/executions")
+async def list_soar_executions(current_user=Depends(_enterprise_read_auth)):
+    """List tenant-scoped SOAR playbook execution records."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    with _SIEM_LOG_LOCK:
+        items = list(_SOAR_EXECUTIONS.get(tenant_id, []))
+    return {"tenant_id": tenant_id, "count": len(items), "executions": items}
 
 
 @router.post("/threat-intel/feeds/misp")

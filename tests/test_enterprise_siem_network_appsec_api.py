@@ -1503,3 +1503,54 @@ def test_clickhouse_sink_schema_and_windows_siem_rules():
     finally:
         gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
         gateway_main.app.dependency_overrides.pop(get_db, None)
+
+
+
+def test_soar_playbooks_ssrf_guard_and_governed_execution():
+    fake_user = SimpleNamespace(tenant_id="tenant-phase8-1", username="analyst", role="admin")
+    gateway_main.app.dependency_overrides[get_db] = _mock_get_db
+    gateway_main.app.dependency_overrides[_enterprise_read_auth] = lambda: fake_user
+    try:
+        with patch.object(gateway_main, "SessionLocal", return_value=_mock_db()), patch.object(
+            gateway_main.redis_client, "pipeline", return_value=_mock_redis()
+        ):
+            client = TestClient(gateway_main.app)
+            pbs = client.get("/api/enterprise/soar/playbooks")
+            assert pbs.status_code == 200
+            pb_ids = {p["playbook_id"] for p in pbs.json()["data"]["playbooks"]}
+            assert "pb-c2-beacon-containment" in pb_ids
+            assert "pb-ransomware-fim-isolation" in pb_ids
+
+            # SSRF guard blocks metadata IP webhook
+            ssrf = client.post(
+                "/api/enterprise/soar/playbooks/pb-c2-beacon-containment/execute",
+                json={
+                    "target": "198.51.100.44",
+                    "provider": "jira",
+                    "webhook_url": "http://169.254.169.254/latest/meta-data/",
+                },
+            )
+            assert ssrf.status_code == 400
+
+            # Governed execution queues pending_approval remediation + audit block
+            ex = client.post(
+                "/api/enterprise/soar/playbooks/pb-c2-beacon-containment/execute",
+                json={
+                    "target": "198.51.100.44",
+                    "provider": "servicenow",
+                    "evidence": {"rule_id": "sigma-suricata-ids-alert"},
+                    "dry_run": False,
+                },
+            )
+            assert ex.status_code == 201
+            edata = ex.json()["data"]
+            assert edata["requires_human_approval"] is True
+            assert edata["remediation_action_id"].startswith("rem-")
+            assert edata["audit_block"]["category"] == "soar_playbook_execution"
+
+            hist = client.get("/api/enterprise/soar/executions")
+            assert hist.status_code == 200
+            assert hist.json()["data"]["count"] >= 1
+    finally:
+        gateway_main.app.dependency_overrides.pop(_enterprise_read_auth, None)
+        gateway_main.app.dependency_overrides.pop(get_db, None)
