@@ -31,7 +31,7 @@ from backend_api.shared.database import (
     SiemLogRow,
     SiemRuleRow,
     TenantUsageRow,
-    engine,
+    sync_engine,
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
 from backend_api.siem_ingest_service.rule_engine import (
@@ -58,11 +58,11 @@ _SIEM_TABLE_READY = False
 def _ensure_siem_tables() -> None:
     global _SIEM_TABLE_READY
     if not _SIEM_TABLE_READY:
-        SiemLogRow.__table__.create(bind=engine, checkfirst=True)
-        SiemRuleRow.__table__.create(bind=engine, checkfirst=True)
-        AgentInventoryRow.__table__.create(bind=engine, checkfirst=True)
-        IngestionApiKeyRow.__table__.create(bind=engine, checkfirst=True)
-        TenantUsageRow.__table__.create(bind=engine, checkfirst=True)
+        SiemLogRow.__table__.create(bind=sync_engine, checkfirst=True)
+        SiemRuleRow.__table__.create(bind=sync_engine, checkfirst=True)
+        AgentInventoryRow.__table__.create(bind=sync_engine, checkfirst=True)
+        IngestionApiKeyRow.__table__.create(bind=sync_engine, checkfirst=True)
+        TenantUsageRow.__table__.create(bind=sync_engine, checkfirst=True)
         _SIEM_TABLE_READY = True
 
 
