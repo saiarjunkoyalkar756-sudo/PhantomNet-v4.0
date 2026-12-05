@@ -16,7 +16,7 @@ def run_daily_maintenance(
     *,
     tenant_id: str = "default",
     retention_days: int = 90,
-    receipt_path: str = "/var/spool/phantomnet/audit_anchor_receipt.json",
+    receipt_path: str | None = "/var/spool/phantomnet/audit_anchor_receipt.json",
     signing_secret: str | None = None,
 ) -> dict[str, Any]:
     """Prune expired SIEM logs and write an HMAC-signed audit-chain tip receipt."""
@@ -63,14 +63,15 @@ def run_daily_maintenance(
         hashlib.sha256,
     ).hexdigest()
 
-    out = Path(receipt_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    if receipt_path:
+        out = Path(receipt_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt
 
 
 if __name__ == "__main__":
     tid = os.environ.get("PHANTOMNET_TENANT_ID", "default")
     days = int(os.environ.get("PHANTOMNET_SIEM_RETENTION_DAYS", "90"))
-    rpath = os.environ.get("PHANTOMNET_AUDIT_RECEIPT_PATH", "/var/spool/phantomnet/audit_anchor_receipt.json")
+    rpath = os.environ.get("PHANTOMNET_AUDIT_RECEIPT_PATH", "").strip() or None
     print(json.dumps(run_daily_maintenance(tenant_id=tid, retention_days=days, receipt_path=rpath)))
