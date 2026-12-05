@@ -59,7 +59,7 @@ from backend_api.shared.database import (
 )
 from backend_api.shared.tenant_metering import IngestionApiKeyRecord, TenantMeteringStore
 from backend_api.siem_ingest_service.clickhouse_sink import CLICKHOUSE_SCHEMA_SQL, ClickHouseEventSink
-from backend_api.soar_engine.playbooks import DEFAULT_SOAR_PLAYBOOKS, build_soar_ticket_payload
+from backend_api.gateway_service.soar_playbooks import DEFAULT_SOAR_PLAYBOOKS, build_soar_ticket_payload
 from backend_api.siem_ingest_service.rule_engine import (
     CorrelatedIncident,
     DEFAULT_ENTERPRISE_RULES,

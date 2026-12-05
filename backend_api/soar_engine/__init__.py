@@ -1,1 +1,1 @@
-"""PhantomNet SOAR playbook and integration engine."""
+# This file marks the 'soar_engine' directory as a Python package.
