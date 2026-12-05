@@ -13,6 +13,7 @@ const sections = [
     items: [
       { icon: LayoutDashboard, label: 'Command center', to: '/dashboard' },
       { icon: AlertTriangle, label: 'Alerts', to: '/alerts' },
+      { icon: ClipboardCheck, label: 'Case management', to: '/case-management' },
       { icon: Activity, label: 'Event stream', to: '/events' },
       { icon: RadioTower, label: 'Threat hunting', to: '/threat-hunting' },
       { icon: Shield, label: 'Enterprise SIEM', to: '/siem' },
@@ -132,6 +133,16 @@ const Sidebar = ({ mobileOpen = false, onCloseMobile }) => {
           </div>
         ))}
       </nav>
+      {(!collapsed || isMobile) && (
+        <div className="border-t border-[var(--soc-line)] p-3">
+          <div className="rounded-lg border border-[var(--soc-line)] bg-black/20 p-2.5 text-[11px]">
+            <p className="font-semibold text-[var(--soc-text)]">Evidence-first mode</p>
+            <p className="mt-0.5 text-[var(--soc-faint)]">
+              Response remains approval-bound and deployment-gated.
+            </p>
+          </div>
+        </div>
+      )}
     </>
   );
 

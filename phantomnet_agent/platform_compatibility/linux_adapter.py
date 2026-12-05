@@ -9,7 +9,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from phantomnet_agent.platform_compatibility.base_adapter import BaseAdapter
 
 # Simple root check
-IS_ROOT = os.getuid() == 0
+IS_ROOT = getattr(os, "getuid", lambda: -1)() == 0
 
 logger = logging.getLogger(__name__)
 
