@@ -313,3 +313,24 @@ export const executeSoarPlaybook = async (playbookId, { target, provider = 'jira
 
 export const fetchSoarExecutions = async () =>
   unwrap(await api.get('/enterprise/soar/executions'));
+
+export const fetchBehavioralAnomalies = async (limit = 50) =>
+  unwrap(await api.get('/enterprise/ai/anomalies', { params: { limit } }));
+
+export const nlQuerySiem = async ({ question }) =>
+  unwrap(await api.post('/enterprise/ai/nl-query', { question }));
+
+export const runAgenticInvestigation = async ({
+  indicator = '',
+  srcIp = '',
+  host = '',
+  question = '',
+}) =>
+  unwrap(
+    await api.post('/enterprise/ai/investigate', {
+      indicator,
+      src_ip: srcIp,
+      host,
+      question,
+    }),
+  );

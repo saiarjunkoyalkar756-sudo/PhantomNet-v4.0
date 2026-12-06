@@ -15,7 +15,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend_api.bas_engine.baseline_scenarios import BASELINE_SCENARIOS
-from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot
+from backend_api.ai_agent_orchestrator.triage_copilot import TriageCopilot, translate_nl_to_siem_query
+from backend_api.gateway_service.behavioral_ml import BehavioralAnomalyDetector
+from backend_api.gateway_service.investigation_agent import InvestigationAgent
 from backend_api.attack_graph_engine.enterprise_path_analyzer import GraphEdge, analyze_attack_graph
 from backend_api.cloud_security_service.posture_engine import CloudPostureEngine, CloudResourceSpec
 from backend_api.compliance_service.framework_evaluator import evaluate_compliance_framework
@@ -98,6 +100,17 @@ _SIEM_TABLE_READY = False
 _INGEST_REPLAY_CACHE: dict[str, float] = {}
 _CORRELATION_EVENT_BUFFER: dict[str, deque[NormalizedSiemEvent]] = defaultdict(lambda: deque(maxlen=500))
 _CORRELATED_INCIDENTS: dict[str, list[dict[str, Any]]] = defaultdict(list)
+_BEHAVIORAL_DETECTOR = BehavioralAnomalyDetector()
+
+
+def _get_investigation_agent() -> InvestigationAgent:
+    return InvestigationAgent(
+        siem_query_fn=_query_siem_events,
+        threat_intel_match_fn=lambda tid, cands: _THREAT_INTEL_STORE.match_candidates(tid, cands),
+        correlations_fn=lambda tid: list(_CORRELATED_INCIDENTS.get(tid, [])),
+        ml_anomalies_fn=lambda tid, lim: _BEHAVIORAL_DETECTOR.list_anomalies(tid, limit=lim),
+        entity_risk_fn=lambda tid, ent: {"risk_score": _BEHAVIORAL_DETECTOR.get_entity_risk(tid, ent)},
+    )
 
 
 def _run_correlation_for_tenant(tenant_id: str, new_events: list[NormalizedSiemEvent]) -> list[dict[str, Any]]:
@@ -1151,6 +1164,7 @@ async def evaluate_siem_logs(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    anomalies = _BEHAVIORAL_DETECTOR.score_events(events)
     correlations = _run_correlation_for_tenant(tenant_id, events)
     threat_intel_hits = _enrich_events_with_threat_intel(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
@@ -1172,6 +1186,8 @@ async def evaluate_siem_logs(
         "tenant_id": tenant_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "anomaly_count": len(anomalies),
+        "anomalies": [asdict(a) for a in anomalies],
         "correlation_count": len(correlations),
         "correlations": correlations,
         "threat_intel_hit_count": len(threat_intel_hits),
@@ -2664,6 +2680,73 @@ async def verify_forensics(
     }
 
 
+class AiNlQueryRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=500)
+
+
+class AiInvestigateRequest(BaseModel):
+    indicator: str = ""
+    src_ip: str = ""
+    host: str = ""
+    question: str = ""
+
+
+@router.get("/ai/anomalies")
+async def list_ai_behavioral_anomalies(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 1: Return ML behavioral anomalies and entity risk scores for the tenant."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = _BEHAVIORAL_DETECTOR.list_anomalies(tenant_id, limit=limit)
+    return {
+        "tenant_id": tenant_id,
+        "anomaly_count": len(items),
+        "anomalies": items,
+    }
+
+
+@router.post("/ai/nl-query")
+async def ai_nl_siem_query(
+    payload: AiNlQueryRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 2: Translate natural-language SOC question into SIEM filters and execute query."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    filters = translate_nl_to_siem_query(payload.question)
+    events = _query_siem_events(
+        tenant_id,
+        filters.get("format") or "all",
+        filters.get("severity") or "all",
+        (filters.get("search") or "").lower(),
+        50,
+    )
+    return {
+        "tenant_id": tenant_id,
+        "question": payload.question.strip(),
+        "filters": filters,
+        "event_count": len(events),
+        "events": events,
+    }
+
+
+@router.post("/ai/investigate")
+async def run_ai_investigation(
+    payload: AiInvestigateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 3: Run bounded 4-step read-only agentic SOC investigation (approval-bound SOAR only)."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    agent = _get_investigation_agent()
+    return agent.investigate(
+        tenant_id=tenant_id,
+        indicator=payload.indicator,
+        src_ip=payload.src_ip,
+        host=payload.host,
+        question=payload.question,
+    )
+
+
 @router.post("/sandbox/analyze")
 async def analyze_enterprise_sandbox(
     payload: SandboxAnalyzeRequest,
@@ -2999,6 +3082,7 @@ async def ship_siem_logs_with_ingest_key(
     _TENANT_METERING.record_usage(tenant_id=tenant_id, metric="siem_events_ingested", amount=len(events))
     _persist_usage(tenant_id, "siem_events_ingested", len(events))
     detections = SiemRuleEngine(rules=_get_tenant_rules(tenant_id)).evaluate(events)
+    anomalies = _BEHAVIORAL_DETECTOR.score_events(events)
     correlations = _run_correlation_for_tenant(tenant_id, events)
     threat_intel_hits = _enrich_events_with_threat_intel(tenant_id, events)
     dispatched = _dispatch_detection_webhooks(tenant_id, detections)
@@ -3007,6 +3091,8 @@ async def ship_siem_logs_with_ingest_key(
         "shipper_key_id": verified.key_id,
         "ingested_count": len(events),
         "detection_count": len(detections),
+        "anomaly_count": len(anomalies),
+        "anomalies": [asdict(a) for a in anomalies],
         "correlation_count": len(correlations),
         "correlations": correlations,
         "threat_intel_hit_count": len(threat_intel_hits),
@@ -3138,5 +3224,72 @@ async def analyze_enterprise_attack_paths(
         "tenant_id": tenant_id,
         **asdict(res),
     }
+
+
+class AiNlQueryRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=500)
+
+
+class AiInvestigateRequest(BaseModel):
+    indicator: str = ""
+    src_ip: str = ""
+    host: str = ""
+    question: str = ""
+
+
+@router.get("/ai/anomalies")
+async def list_ai_behavioral_anomalies(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 1: Return ML behavioral anomalies and entity risk scores for the tenant."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    items = _BEHAVIORAL_DETECTOR.list_anomalies(tenant_id, limit=limit)
+    return {
+        "tenant_id": tenant_id,
+        "anomaly_count": len(items),
+        "anomalies": items,
+    }
+
+
+@router.post("/ai/nl-query")
+async def ai_nl_siem_query(
+    payload: AiNlQueryRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 2: Translate natural-language SOC question into SIEM filters and execute query."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    filters = translate_nl_to_siem_query(payload.question)
+    events = _query_siem_events(
+        tenant_id,
+        filters.get("format") or "all",
+        filters.get("severity") or "all",
+        (filters.get("search") or "").lower(),
+        50,
+    )
+    return {
+        "tenant_id": tenant_id,
+        "question": payload.question.strip(),
+        "filters": filters,
+        "event_count": len(events),
+        "events": events,
+    }
+
+
+@router.post("/ai/investigate")
+async def run_ai_investigation(
+    payload: AiInvestigateRequest,
+    current_user=Depends(_enterprise_read_auth),
+):
+    """Layer 3: Run bounded 4-step read-only agentic SOC investigation (approval-bound SOAR only)."""
+    tenant_id = str(getattr(current_user, "tenant_id", None) or "default")
+    agent = _get_investigation_agent()
+    return agent.investigate(
+        tenant_id=tenant_id,
+        indicator=payload.indicator,
+        src_ip=payload.src_ip,
+        host=payload.host,
+        question=payload.question,
+    )
 
 

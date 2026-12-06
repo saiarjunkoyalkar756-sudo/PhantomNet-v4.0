@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Search, ShieldCheck, Sparkles } from 'lucide-react';
 
-import { evaluateSiemLogs, fetchSiemCorrelations, fetchSiemRules, querySiemLogs } from '@/services/enterprise.service';
+import { evaluateSiemLogs, fetchSiemCorrelations, fetchSiemRules, nlQuerySiem, querySiemLogs } from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const SOURCE_FORMATS = ['all', 'suricata_eve', 'cloudtrail', 'k8s_audit', 'cef', 'syslog', 'json'];
@@ -15,6 +15,9 @@ const SIEMPage = () => {
   const [sourceFormat, setSourceFormat] = useState('all');
   const [severity, setSeverity] = useState('all');
   const [rawInput, setRawInput] = useState('');
+  const [nlQuestion, setNlQuestion] = useState('');
+  const [nlStatus, setNlStatus] = useState('');
+  const [nlLoading, setNlLoading] = useState(false);
   const [detections, setDetections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -101,6 +104,47 @@ const SIEMPage = () => {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="soc-card p-5 lg:col-span-2">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!nlQuestion.trim()) return;
+              setNlLoading(true);
+              setError(null);
+              try {
+                const res = await nlQuerySiem({ question: nlQuestion.trim() });
+                const f = res?.filters || {};
+                setQuery(f.search || '');
+                setSourceFormat(f.format || 'all');
+                setSeverity(f.severity || 'all');
+                setLogs(res?.events || []);
+                setNlStatus(`${f.mode || 'deterministic'}: ${f.explanation || 'Filter applied'}`);
+              } catch (err) {
+                setError(err?.message || 'Unable to translate natural-language query.');
+              } finally {
+                setNlLoading(false);
+              }
+            }}
+            className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] p-2.5"
+          >
+            <Sparkles size={14} className="shrink-0 text-[var(--soc-blue)]" />
+            <input
+              type="text"
+              value={nlQuestion}
+              onChange={(e) => setNlQuestion(e.target.value)}
+              placeholder="Ask AI: e.g. 'show critical wazuh powershell events from 10.0.1.15'"
+              className="flex-1 min-w-[220px] bg-transparent text-xs text-[var(--soc-text)] outline-none"
+            />
+            <button
+              type="submit"
+              disabled={nlLoading}
+              className="rounded-md bg-[var(--soc-blue)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+            >
+              {nlLoading ? 'Translating...' : 'Ask AI'}
+            </button>
+          </form>
+          {nlStatus && (
+            <p className="mb-3 text-[11px] font-mono text-[var(--soc-muted)]">{nlStatus}</p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search size={14} className="pointer-events-none absolute left-3 top-2.5 text-[var(--soc-faint)]" />

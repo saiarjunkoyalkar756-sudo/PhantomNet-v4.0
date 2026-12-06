@@ -1,7 +1,11 @@
-import { useState } from 'react';
-import { Sparkles, CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Activity, Bot, CheckCircle2, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 
-import { requestTriageRecommendation } from '@/services/enterprise.service';
+import {
+  fetchBehavioralAnomalies,
+  requestTriageRecommendation,
+  runAgenticInvestigation,
+} from '@/services/enterprise.service';
 import StatusPill from '@/features/governed-response/StatusPill';
 
 const AIDecisionLogPage = () => {
@@ -13,6 +17,44 @@ const AIDecisionLogPage = () => {
   const [recommendation, setRecommendation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [invTarget, setInvTarget] = useState('10.0.1.15');
+  const [invQuestion, setInvQuestion] = useState('Investigate C2 beaconing and lateral movement');
+  const [investigation, setInvestigation] = useState(null);
+  const [invLoading, setInvLoading] = useState(false);
+  const [anomalies, setAnomalies] = useState([]);
+
+  const loadAnomalies = useCallback(async () => {
+    try {
+      const res = await fetchBehavioralAnomalies(20);
+      setAnomalies(res?.anomalies || []);
+    } catch {
+      // keep existing state on transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAnomalies();
+  }, [loadAnomalies]);
+
+  const handleInvestigate = async (e) => {
+    e.preventDefault();
+    setInvLoading(true);
+    setError(null);
+    try {
+      const target = invTarget.trim();
+      const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(target);
+      const res = await runAgenticInvestigation({
+        srcIp: isIp ? target : '',
+        indicator: isIp ? '' : target,
+        question: invQuestion.trim(),
+      });
+      setInvestigation(res);
+    } catch (err) {
+      setError(err?.message || 'Unable to complete agentic investigation.');
+    } finally {
+      setInvLoading(false);
+    }
+  };
 
   const handleTriage = async (e) => {
     e.preventDefault();
@@ -150,6 +192,126 @@ const AIDecisionLogPage = () => {
           )}
         </section>
       </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <form onSubmit={handleInvestigate} className="soc-card space-y-3 p-5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--soc-text)]">
+            <Bot size={16} />
+            Agentic 4-Step Investigation
+          </h2>
+          <p className="text-[11px] text-[var(--soc-muted)]">
+            Bounded read-only runner across SIEM logs, Threat Intel, Correlations &amp; ML anomalies. Containment remains approval-bound.
+          </p>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--soc-muted)]">Target IP, Host, or IOC</span>
+            <input
+              value={invTarget}
+              onChange={(e) => setInvTarget(e.target.value)}
+              className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5 font-mono"
+            />
+          </label>
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--soc-muted)]">Investigation Hypothesis</span>
+            <input
+              value={invQuestion}
+              onChange={(e) => setInvQuestion(e.target.value)}
+              className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] px-2.5 py-1.5"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={invLoading}
+            className="w-full rounded-lg bg-[var(--soc-teal)] px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
+          >
+            {invLoading ? 'Investigating...' : 'Run 4-Step Investigation'}
+          </button>
+        </form>
+
+        <section className="soc-card p-5 lg:col-span-2">
+          {!investigation ? (
+            <p className="py-10 text-center text-xs text-[var(--soc-faint)]">
+              Launch an investigation to inspect the 4-step tool trace, composite entity risk score, and approval-bound SOAR playbook.
+            </p>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] p-3.5">
+                <div>
+                  <p className="text-[var(--soc-muted)]">Verdict &amp; Recommended Playbook</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--soc-text)]">
+                    {investigation.verdict?.toUpperCase()} · {investigation.recommended_playbook_id}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusPill status={investigation.verdict === 'malicious' ? 'critical' : investigation.verdict === 'suspicious' ? 'high' : 'info'} />
+                  <span className="rounded border border-[var(--soc-line)] px-2 py-1 font-mono text-[11px]">
+                    Risk {investigation.risk_score}/100 · Conf {Math.round((investigation.confidence || 0) * 100)}%
+                  </span>
+                </div>
+              </div>
+              <p className="text-sm text-[var(--soc-text)]">{investigation.summary}</p>
+              <div className="space-y-1.5">
+                {(investigation.steps || []).map((st) => (
+                  <div key={st.step} className="flex items-start justify-between gap-2 rounded-lg border border-[var(--soc-line)] p-2.5">
+                    <div>
+                      <p className="font-mono font-semibold text-[var(--soc-text)]">
+                        Step {st.step}: {st.tool}
+                      </p>
+                      <p className="text-[var(--soc-muted)]">{st.finding}</p>
+                    </div>
+                    <span className="shrink-0 rounded bg-[var(--soc-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--soc-muted)]">
+                      {st.evidence_count} evidence
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <section className="soc-card p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--soc-text)]">
+            <Activity size={16} />
+            ML Behavioral Anomalies &amp; Entity Risk (Layer 1)
+          </h2>
+          <button
+            type="button"
+            onClick={loadAnomalies}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] px-2.5 py-1 text-xs text-[var(--soc-muted)] hover:text-[var(--soc-text)]"
+          >
+            <RefreshCw size={12} />
+            Refresh
+          </button>
+        </div>
+        {anomalies.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[var(--soc-faint)]">
+            No ML behavioral anomalies recorded yet. Ingest SIEM telemetry to score entity burst, DNS entropy, JA3 rarity, and command-line risk.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {anomalies.map((item, idx) => (
+              <div key={`${item.entity}-${idx}`} className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-bg)] p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-mono font-semibold text-[var(--soc-text)]">
+                    <ShieldAlert size={13} />
+                    {item.entity}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-[var(--soc-muted)]">
+                      Risk {item.entity_risk_score}/100
+                    </span>
+                    <StatusPill status={item.severity} />
+                  </div>
+                </div>
+                <p className="mt-1.5 font-mono text-[11px] text-[var(--soc-muted)]">
+                  Signals: {(item.signals || []).join(', ') || item.event_type}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };
