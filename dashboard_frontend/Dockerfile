@@ -1,19 +1,17 @@
-# Stage 1: Build the React application
-FROM node:18-alpine as builder
-
+# Multi-stage production build for the PhantomNet Dashboard
+FROM node:22-alpine AS builder
 WORKDIR /app
 
-COPY package.json yarn.lock ./
-RUN yarn install --frozen-lockfile
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY . .
-RUN yarn build
+RUN npm run build
 
-# Stage 2: Serve the application with Nginx
-FROM nginx:1.21.6-alpine
-
-COPY --from=builder /app/build /usr/share/nginx/html
+FROM nginx:1.27-alpine AS runtime
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80
-
-CMD ["nginx", "-g", "daemon off;"]
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD wget -q --spider http://127.0.0.1/healthz || exit 1

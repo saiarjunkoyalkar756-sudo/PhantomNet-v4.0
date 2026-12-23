@@ -21,6 +21,7 @@ const LoginPage = () => {
   const [apiError, setApiError] = useState(null);
   const navigate = useNavigate();
   const login = useAuthStore((state) => state.login);
+  const enterDemoMode = useAuthStore((state) => state.enterDemoMode);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(loginSchema), mode: 'onChange',
   });
@@ -59,7 +60,23 @@ const LoginPage = () => {
         <div className="flex justify-end"><Link to="/forgot-password" className="text-sm text-primary hover:underline">Reset password</Link></div>
         <Button type="submit" className="w-full" disabled={isSubmitting}>{isSubmitting ? <LoaderCircle className="animate-spin" size={16} /> : 'Sign in'}</Button>
       </form>
-      <p className="mt-6 text-center text-sm text-muted-foreground">New user? <Link to="/register" className="text-primary hover:underline">Register an account</Link></p>
+      <div className="mt-5 border-t border-border pt-4">
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          onClick={() => {
+            enterDemoMode();
+            navigate('/overview');
+          }}
+        >
+          Explore Demo Workspace
+        </Button>
+        <p className="mt-2 text-center text-xs text-muted-foreground">
+          Uses clearly labeled mock data — no backend required.
+        </p>
+      </div>
+      <p className="mt-4 text-center text-sm text-muted-foreground">New user? <Link to="/register" className="text-primary hover:underline">Register an account</Link></p>
     </section>
   </main>;
 };

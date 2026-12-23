@@ -5,6 +5,19 @@ import ProtectedRoute from './ProtectedRoute';
 import AdminRoute from './AdminRoute';
 import Layout from '../components/shared/Layout';
 
+const OverviewPage = lazy(() => import('../pages/OverviewPage'));
+const AIWorkspacePage = lazy(() => import('../pages/AIWorkspacePage'));
+const NewTaskPage = lazy(() => import('../pages/NewTaskPage'));
+const TasksSessionsPage = lazy(() => import('../pages/TasksSessionsPage'));
+const AgentManagementPage = lazy(() => import('../pages/AgentManagementPage'));
+const WorkflowBuilderPage = lazy(() => import('../pages/WorkflowBuilderPage'));
+const ExplorationGraphPage = lazy(() => import('../pages/ExplorationGraphPage'));
+const KnowledgeMemoryPage = lazy(() => import('../pages/KnowledgeMemoryPage'));
+const FindingsPage = lazy(() => import('../pages/FindingsPage'));
+const ApprovalsPage = lazy(() => import('../pages/ApprovalsPage'));
+const ModelProvidersPage = lazy(() => import('../pages/ModelProvidersPage'));
+const ActivityLogsPage = lazy(() => import('../pages/ActivityLogsPage'));
+
 const Dashboard = lazy(() => import('../pages/Dashboard'));
 const AlertsPage = lazy(() => import('../pages/AlertsPage'));
 const LoginPage = lazy(() => import('../pages/Login'));
@@ -53,7 +66,19 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
-      { index: true, element: <Navigate to="/dashboard" replace /> },
+      { index: true, element: <Navigate to="/overview" replace /> },
+      { path: 'overview', element: <OverviewPage /> },
+      { path: 'workspace', element: <AIWorkspacePage /> },
+      { path: 'tasks/new', element: <NewTaskPage /> },
+      { path: 'tasks', element: <TasksSessionsPage /> },
+      { path: 'agent-management', element: <AgentManagementPage /> },
+      { path: 'workflows', element: <WorkflowBuilderPage /> },
+      { path: 'exploration-graph', element: <ExplorationGraphPage /> },
+      { path: 'memory', element: <KnowledgeMemoryPage /> },
+      { path: 'findings', element: <FindingsPage /> },
+      { path: 'approvals', element: <ApprovalsPage /> },
+      { path: 'providers', element: <ModelProvidersPage /> },
+      { path: 'activity', element: <ActivityLogsPage /> },
       { path: 'dashboard', element: <Dashboard /> },
       { path: 'alerts', element: <AlertsPage /> },
       {

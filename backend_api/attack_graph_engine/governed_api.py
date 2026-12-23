@@ -12,6 +12,7 @@ from backend_api.attack_graph_engine.governed_attack_paths import (
     InMemoryTenantGraphStore,
     Neo4jTenantGraphStore,
 )
+from backend_api.attack_graph_engine.postgres_graph_store import PostgresTenantGraphStore
 from backend_api.case_management_service.workflow import CaseWorkflow
 from backend_api.core.response import success_response
 from backend_api.correlation_engine.alert_workflow import AlertWorkflow
@@ -25,12 +26,14 @@ router = APIRouter(prefix="/governed-attack-paths", tags=["Governed Attack Paths
 
 
 def _configured_graph_service() -> GovernedAttackPathService:
-    """Use Neo4j only when an operator explicitly selects it and supplies its environment secrets."""
+    """Select graph backend without changing the default memory backend yet."""
     backend = os.getenv("PHANTOMNET_GRAPH_BACKEND", "memory").strip().lower()
     if backend == "neo4j":
         return GovernedAttackPathService(Neo4jTenantGraphStore())
+    if backend == "postgres":
+        return GovernedAttackPathService(PostgresTenantGraphStore())
     if backend != "memory":
-        raise RuntimeError("PHANTOMNET_GRAPH_BACKEND must be either 'memory' or 'neo4j'.")
+        raise RuntimeError("PHANTOMNET_GRAPH_BACKEND must be 'memory', 'postgres', or 'neo4j'.")
     return GovernedAttackPathService(InMemoryTenantGraphStore())
 
 

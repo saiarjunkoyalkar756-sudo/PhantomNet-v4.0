@@ -2,16 +2,58 @@ import { create } from 'zustand';
 import Cookies from 'js-cookie';
 import api from '../services/api';
 
+const DEMO_STORAGE_KEY = 'phantomnet-demo-mode';
+
+const readDemoFlag = () => {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(DEMO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const DEMO_USER = {
+  id: 'demo-operator',
+  email: 'demo@phantomnet.local',
+  role: 'analyst',
+  tenant_id: 'demo-workspace',
+  permissions: [],
+  isDemo: true,
+};
+
 const useAuthStore = create((set, get) => ({
   user: null,
   role: null,
   accessToken: Cookies.get('accessToken') || null,
   refreshToken: Cookies.get('refreshToken') || null,
   permissions: [],
+  demoMode: false,
   loading: true,
+
+  enterDemoMode: () => {
+    try {
+      window.sessionStorage.setItem(DEMO_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    set({
+      user: DEMO_USER,
+      role: DEMO_USER.role,
+      accessToken: null,
+      refreshToken: null,
+      permissions: [],
+      demoMode: true,
+      loading: false,
+    });
+  },
 
   login: (data) => {
     const { user, access_token, refresh_token } = data;
+    try {
+      window.sessionStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     Cookies.set('accessToken', access_token, { secure: true, sameSite: 'strict', expires: 7 });
     Cookies.set('refreshToken', refresh_token, { secure: true, sameSite: 'strict', expires: 30 });
     api.defaults.headers.Authorization = `Bearer ${access_token}`;
@@ -21,11 +63,17 @@ const useAuthStore = create((set, get) => ({
       accessToken: access_token,
       refreshToken: refresh_token,
       permissions: user.permissions,
+      demoMode: false,
       loading: false,
     });
   },
 
   logout: () => {
+    try {
+      window.sessionStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     Cookies.remove('accessToken');
     Cookies.remove('refreshToken');
     delete api.defaults.headers.Authorization;
@@ -35,6 +83,7 @@ const useAuthStore = create((set, get) => ({
       accessToken: null,
       refreshToken: null,
       permissions: [],
+      demoMode: false,
       loading: false,
     });
     // Redirect to login page
@@ -44,8 +93,17 @@ const useAuthStore = create((set, get) => ({
   hydrate: async () => {
     const accessToken = Cookies.get('accessToken');
     if (!accessToken) {
-        set({ loading: false });
+      if (readDemoFlag()) {
+        set({
+          user: DEMO_USER,
+          role: DEMO_USER.role,
+          demoMode: true,
+          loading: false,
+        });
         return;
+      }
+      set({ loading: false });
+      return;
     }
     try {
         // The API client already unwraps the standard success envelope.

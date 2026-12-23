@@ -16,6 +16,8 @@ from sqlalchemy import (
     Boolean,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
+    Index,
     UniqueConstraint,
     event,
     inspect,
@@ -62,6 +64,35 @@ class UUID(TypeDecorator):
         except ValueError:
             # Fall back to parsing as integer in case SQLite stored it as integer
             return uuid.UUID(int=int(value))
+
+
+class UUIDString(TypeDecorator):
+    """Stores UUIDs as VARCHAR(36) on all dialects (matching legacy tenants.id schema)
+    while preserving Python uuid.UUID objects on read and accepting UUID/str on write.
+    """
+
+    impl = String(36)
+    cache_ok = True
+
+    def __init__(self, as_uuid=True, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.as_uuid = as_uuid
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return value
+        if isinstance(value, uuid.UUID):
+            return str(value)
+        return str(uuid.UUID(str(value)))
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return value
+        if not self.as_uuid:
+            return str(value)
+        if isinstance(value, uuid.UUID):
+            return value
+        return uuid.UUID(str(value))
 
 from backend_api.shared.settings import settings
 DATABASE_URL = settings.DATABASE_URL
@@ -1390,3 +1421,231 @@ class ServerIntegrationRow(Base):
     ingest_key_id = Column(String, nullable=False)
     status = Column(String, nullable=False, default="enrolled")
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+# ---------------------------------------------------------------------------
+# Generic AI Agent Platform Models (PostgreSQL-first, tenant-scoped)
+# ---------------------------------------------------------------------------
+
+
+class AgentSessionRow(Base):
+    """Persistent conversational and run session for generic AI agents."""
+
+    __tablename__ = "agent_sessions"
+    __table_args__ = (
+        Index("ix_agent_sessions_tenant_status_updated", "tenant_id", "status", "updated_at"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    title = Column(String(512), nullable=False)
+    agent_key = Column(String(128), nullable=False, default="planner")
+    status = Column(String(32), nullable=False, default="active")
+    metadata_json = Column("metadata", JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+    )
+
+
+class TaskSessionRow(Base):
+    """Top-level generic AI agent task with resumable checkpoint state."""
+
+    __tablename__ = "task_sessions"
+    __table_args__ = (
+        Index("ix_task_sessions_tenant_status_created", "tenant_id", "status", "created_at"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    agent_session_id = Column(UUID(as_uuid=True), ForeignKey("agent_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    title = Column(String(512), nullable=False)
+    priority = Column(String(32), nullable=False, default="medium")
+    status = Column(String(32), nullable=False, default="pending")
+    progress = Column(Integer, nullable=False, default=0)
+    agent_key = Column(String(128), nullable=False, default="planner")
+    summary = Column(String, nullable=False, default="")
+    checkpoint = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+    )
+
+
+class TaskStepRow(Base):
+    """Ordered execution step belonging to a task session."""
+
+    __tablename__ = "task_steps"
+    __table_args__ = (
+        UniqueConstraint("task_id", "step_order", name="uq_task_steps_task_order"),
+        Index("ix_task_steps_tenant_task", "tenant_id", "task_id"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id = Column(UUID(as_uuid=True), ForeignKey("task_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    step_order = Column(Integer, nullable=False)
+    title = Column(String(512), nullable=False)
+    status = Column(String(32), nullable=False, default="pending")
+    duration_ms = Column(Integer, nullable=True)
+    note = Column(String, nullable=False, default="")
+    output = Column(JSONB, nullable=False, default=dict)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AgentStateRow(Base):
+    """Durable key-value checkpoint state scoped to tenant and agent session."""
+
+    __tablename__ = "agent_states"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "agent_session_id", "state_key", name="uq_agent_states_tenant_session_key"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    agent_session_id = Column(UUID(as_uuid=True), ForeignKey("agent_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    state_key = Column(String(256), nullable=False)
+    state_value = Column(JSONB, nullable=False, default=dict)
+    version = Column(Integer, nullable=False, default=1)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+    )
+
+
+class GraphNodeRow(Base):
+    """Tenant-isolated relational graph node for workflow, knowledge, and attack-path graphs."""
+
+    __tablename__ = "graph_nodes"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "graph_scope", "node_key", name="uq_graph_nodes_tenant_scope_key"),
+        # Composite unique target enabling database-enforced tenant/scope FKs from graph_edges.
+        UniqueConstraint("tenant_id", "graph_scope", "id", name="uq_graph_nodes_tenant_scope_id"),
+        Index("ix_graph_nodes_tenant_scope_type", "tenant_id", "graph_scope", "node_type"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    graph_scope = Column(String(64), nullable=False, default="knowledge")
+    node_key = Column(String(512), nullable=False)
+    node_type = Column(String(64), nullable=False, default="entity")
+    label = Column(String(512), nullable=False)
+    risk_score = Column(Integer, nullable=True)
+    evidence_ids = Column(JSONB, nullable=False, default=list)
+    attributes = Column(JSONB, nullable=False, default=dict)
+    position_x = Column(Float, nullable=True)
+    position_y = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+    )
+
+
+class GraphEdgeRow(Base):
+    """Tenant-isolated directed edge with DB-level composite FKs enforcing tenant and scope consistency."""
+
+    __tablename__ = "graph_edges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "graph_scope", "source_node_id"],
+            ["graph_nodes.tenant_id", "graph_nodes.graph_scope", "graph_nodes.id"],
+            ondelete="CASCADE",
+            name="fk_graph_edges_source_tenant_scope",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "graph_scope", "target_node_id"],
+            ["graph_nodes.tenant_id", "graph_nodes.graph_scope", "graph_nodes.id"],
+            ondelete="CASCADE",
+            name="fk_graph_edges_target_tenant_scope",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "graph_scope",
+            "source_node_id",
+            "target_node_id",
+            "relation",
+            name="uq_graph_edges_unique_relation",
+        ),
+        Index("ix_graph_edges_tenant_scope_source", "tenant_id", "graph_scope", "source_node_id"),
+        Index("ix_graph_edges_tenant_scope_target", "tenant_id", "graph_scope", "target_node_id"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    graph_scope = Column(String(64), nullable=False, default="knowledge")
+    source_node_id = Column(UUID(as_uuid=True), nullable=False)
+    target_node_id = Column(UUID(as_uuid=True), nullable=False)
+    relation = Column(String(128), nullable=False)
+    weight = Column(Float, nullable=False, default=1.0)
+    risk_score = Column(Integer, nullable=False, default=0)
+    evidence_ids = Column(JSONB, nullable=False, default=list)
+    attributes = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+class ExecutionEventRow(Base):
+    """Append-only execution and audit event stream for generic AI agent activity."""
+
+    __tablename__ = "execution_events"
+    __table_args__ = (
+        Index("ix_execution_events_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("agent_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id = Column(UUID(as_uuid=True), ForeignKey("task_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    level = Column(String(16), nullable=False, default="info")
+    actor = Column(String(128), nullable=False)
+    action = Column(String(128), nullable=False)
+    message = Column(String, nullable=False, default="")
+    payload = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+
+
+@event.listens_for(ExecutionEventRow, "before_update")
+def _reject_execution_event_update(_mapper, _connection, _target) -> None:
+    raise RuntimeError("execution_events are append-only and cannot be updated through the application ORM.")
+
+
+@event.listens_for(ExecutionEventRow, "before_delete")
+def _reject_execution_event_delete(_mapper, _connection, _target) -> None:
+    raise RuntimeError("execution_events are append-only and cannot be deleted through the application ORM.")
+
+
+class MemoryRecordRow(Base):
+    """Tenant-scoped semantic, episodic, and procedural memory record."""
+
+    __tablename__ = "memory_records"
+    __table_args__ = (
+        Index("ix_memory_records_tenant_type_updated", "tenant_id", "memory_type", "updated_at"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, nullable=False)
+    tenant_id = Column(UUIDString(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_session_id = Column(UUID(as_uuid=True), ForeignKey("agent_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    memory_type = Column(String(32), nullable=False, default="semantic")
+    title = Column(String(512), nullable=False)
+    content = Column(String, nullable=False)
+    tags = Column(JSONB, nullable=False, default=list)
+    confidence = Column(Float, nullable=False, default=1.0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+    )

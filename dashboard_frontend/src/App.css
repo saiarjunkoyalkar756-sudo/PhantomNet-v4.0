@@ -3,49 +3,116 @@
   width: 100%;
 }
 
-:root {
-  --soc-canvas: #09090b;
-  --soc-bg: #080d16;
-  --soc-panel: #0d0d11;
-  --soc-panel-raised: #16161b;
-  --soc-panel-hover: #1d1d24;
+/* Shared semantic tokens — Dark theme (default) */
+:root,
+.dark {
+  --soc-canvas: #090a0d;
+  --soc-bg: #0c0e13;
+  --soc-panel: #101218;
+  --soc-panel-raised: #161922;
+  --soc-panel-hover: #1c202c;
   --soc-line: rgba(255, 255, 255, 0.08);
   --soc-line-strong: rgba(255, 255, 255, 0.16);
-  --soc-text: #f4f4f5;
-  --soc-muted: #a1a1aa;
-  --soc-faint: #71717a;
-  --soc-teal: #48e1c1;
+  --soc-text: #f4f4f6;
+  --soc-muted: #9aa1b2;
+  --soc-faint: #687082;
+  --soc-teal: #2dd4bf;
   --soc-teal-strong: #14b8a6;
-  --soc-amber: #f6c453;
-  --soc-red: #ff6b6b;
-  --soc-blue: #69a7ff;
-  --soc-radius: 14px;
+  --soc-teal-soft: rgba(45, 212, 191, 0.12);
+  --soc-amber: #f59e0b;
+  --soc-red: #f87171;
+  --soc-blue: #60a5fa;
+  --soc-violet: #a78bfa;
+  --soc-radius: 12px;
   --soc-ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Semantic severity palette */
-  --soc-sev-critical: #ff6b6b;
-  --soc-sev-critical-bg: rgba(255, 107, 107, 0.12);
-  --soc-sev-critical-border: rgba(255, 107, 107, 0.32);
+  --pn-topbar: rgba(12, 14, 19, 0.86);
+  --pn-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --pn-shadow-md: 0 8px 24px -6px rgba(0, 0, 0, 0.55);
+  --pn-subtle-fill: rgba(255, 255, 255, 0.035);
+  --pn-subtle-fill-hover: rgba(255, 255, 255, 0.07);
+  --pn-active-bg: rgba(45, 212, 191, 0.12);
+  --pn-active-border: rgba(45, 212, 191, 0.28);
+  --pn-active-text: #5eead4;
+
+  /* Semantic severity / status palette */
+  --soc-sev-critical: #f87171;
+  --soc-sev-critical-bg: rgba(248, 113, 113, 0.12);
+  --soc-sev-critical-border: rgba(248, 113, 113, 0.30);
 
   --soc-sev-high: #fb923c;
   --soc-sev-high-bg: rgba(251, 146, 60, 0.12);
-  --soc-sev-high-border: rgba(251, 146, 60, 0.32);
+  --soc-sev-high-border: rgba(251, 146, 60, 0.30);
 
-  --soc-sev-medium: #f6c453;
-  --soc-sev-medium-bg: rgba(246, 196, 83, 0.12);
-  --soc-sev-medium-border: rgba(246, 196, 83, 0.32);
+  --soc-sev-medium: #fbbf24;
+  --soc-sev-medium-bg: rgba(251, 191, 36, 0.12);
+  --soc-sev-medium-border: rgba(251, 191, 36, 0.30);
 
-  --soc-sev-low: #69a7ff;
-  --soc-sev-low-bg: rgba(105, 167, 255, 0.12);
-  --soc-sev-low-border: rgba(105, 167, 255, 0.32);
+  --soc-sev-low: #60a5fa;
+  --soc-sev-low-bg: rgba(96, 165, 250, 0.12);
+  --soc-sev-low-border: rgba(96, 165, 250, 0.30);
 
-  --soc-sev-info: #a1a1aa;
-  --soc-sev-info-bg: rgba(161, 161, 170, 0.12);
-  --soc-sev-info-border: rgba(161, 161, 170, 0.28);
+  --soc-sev-info: #9aa1b2;
+  --soc-sev-info-bg: rgba(154, 161, 178, 0.12);
+  --soc-sev-info-border: rgba(154, 161, 178, 0.28);
 
-  --soc-sev-ok: #48e1c1;
-  --soc-sev-ok-bg: rgba(72, 225, 193, 0.12);
-  --soc-sev-ok-border: rgba(72, 225, 193, 0.32);
+  --soc-sev-ok: #2dd4bf;
+  --soc-sev-ok-bg: rgba(45, 212, 191, 0.12);
+  --soc-sev-ok-border: rgba(45, 212, 191, 0.30);
+}
+
+/* Light theme */
+.light {
+  --soc-canvas: #f6f7f9;
+  --soc-bg: #ffffff;
+  --soc-panel: #ffffff;
+  --soc-panel-raised: #f9fafb;
+  --soc-panel-hover: #f1f3f6;
+  --soc-line: rgba(15, 23, 42, 0.09);
+  --soc-line-strong: rgba(15, 23, 42, 0.18);
+  --soc-text: #0f172a;
+  --soc-muted: #475569;
+  --soc-faint: #64748b;
+  --soc-teal: #0d9488;
+  --soc-teal-strong: #0f766e;
+  --soc-teal-soft: rgba(13, 148, 136, 0.10);
+  --soc-amber: #d97706;
+  --soc-red: #dc2626;
+  --soc-blue: #2563eb;
+  --soc-violet: #7c3aed;
+
+  --pn-topbar: rgba(255, 255, 255, 0.88);
+  --pn-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --pn-shadow-md: 0 10px 26px -10px rgba(15, 23, 42, 0.14);
+  --pn-subtle-fill: rgba(15, 23, 42, 0.03);
+  --pn-subtle-fill-hover: rgba(15, 23, 42, 0.065);
+  --pn-active-bg: rgba(13, 148, 136, 0.10);
+  --pn-active-border: rgba(13, 148, 136, 0.25);
+  --pn-active-text: #0f766e;
+
+  --soc-sev-critical: #dc2626;
+  --soc-sev-critical-bg: rgba(220, 38, 38, 0.08);
+  --soc-sev-critical-border: rgba(220, 38, 38, 0.24);
+
+  --soc-sev-high: #ea580c;
+  --soc-sev-high-bg: rgba(234, 88, 12, 0.08);
+  --soc-sev-high-border: rgba(234, 88, 12, 0.24);
+
+  --soc-sev-medium: #b45309;
+  --soc-sev-medium-bg: rgba(217, 119, 6, 0.09);
+  --soc-sev-medium-border: rgba(217, 119, 6, 0.24);
+
+  --soc-sev-low: #2563eb;
+  --soc-sev-low-bg: rgba(37, 99, 235, 0.08);
+  --soc-sev-low-border: rgba(37, 99, 235, 0.22);
+
+  --soc-sev-info: #475569;
+  --soc-sev-info-bg: rgba(71, 85, 105, 0.08);
+  --soc-sev-info-border: rgba(71, 85, 105, 0.22);
+
+  --soc-sev-ok: #0d9488;
+  --soc-sev-ok-bg: rgba(13, 148, 136, 0.08);
+  --soc-sev-ok-border: rgba(13, 148, 136, 0.24);
 }
 
 .soc-tabular {
@@ -58,77 +125,116 @@
 
 .soc-page {
   min-height: 100%;
-  padding: 28px;
+  padding: 24px 28px;
   color: var(--soc-text);
-  background:
-    radial-gradient(circle at 80% -15%, rgba(72, 225, 193, 0.08), transparent 36%),
-    radial-gradient(circle at 12% 0%, rgba(105, 167, 255, 0.07), transparent 28%),
-    var(--soc-canvas);
+  background: var(--soc-canvas);
 }
 
 .soc-grid {
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
-  background-size: 34px 34px;
+    linear-gradient(var(--soc-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--soc-line) 1px, transparent 1px);
+  background-size: 32px 32px;
 }
 
 .soc-card {
   border: 1px solid var(--soc-line);
   border-radius: var(--soc-radius);
-  background: linear-gradient(155deg, rgba(22, 22, 27, 0.94), rgba(13, 13, 17, 0.98));
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  transition: border-color 220ms var(--soc-ease), box-shadow 220ms var(--soc-ease);
+  background: var(--soc-panel);
+  box-shadow: var(--pn-shadow-sm);
+  transition: border-color 180ms var(--soc-ease), box-shadow 180ms var(--soc-ease), background-color 180ms var(--soc-ease);
 }
 
 .soc-card--interactive {
-  transition: border-color 220ms var(--soc-ease), transform 220ms var(--soc-ease), background 220ms var(--soc-ease), box-shadow 220ms var(--soc-ease);
+  transition: border-color 180ms var(--soc-ease), transform 180ms var(--soc-ease), background-color 180ms var(--soc-ease), box-shadow 180ms var(--soc-ease);
 }
 
 .soc-card--interactive:hover {
   border-color: var(--soc-line-strong);
-  transform: translateY(-2px);
-  background: linear-gradient(155deg, rgba(29, 29, 36, 0.96), rgba(16, 16, 22, 0.98));
-  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: var(--pn-shadow-md);
 }
 
-.soc-card--interactive:active {
-  transform: scale(0.99);
+.pn-input {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--soc-line);
+  background: var(--soc-bg);
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--soc-text);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.soc-btn-primary {
-  position: relative;
-  overflow: hidden;
-  transition: transform 150ms var(--soc-ease), box-shadow 220ms var(--soc-ease), opacity 150ms ease;
+.pn-input:focus {
+  outline: none;
+  border-color: var(--soc-teal);
+  box-shadow: 0 0 0 2px var(--soc-teal-soft);
 }
 
-.soc-btn-primary::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.18) 50%, transparent 75%);
-  transform: translateX(-100%);
-  transition: transform 520ms var(--soc-ease);
-  pointer-events: none;
+.pn-input::placeholder {
+  color: var(--soc-faint);
 }
 
-.soc-btn-primary:hover::after {
-  transform: translateX(100%);
+.pn-input-search {
+  padding-left: 36px;
 }
 
-.soc-btn-primary:active {
+.pn-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--soc-teal-strong);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 14px;
+  transition: opacity 150ms ease, transform 120ms ease, background-color 150ms ease;
+}
+
+.pn-btn-primary:hover {
+  opacity: 0.92;
+}
+
+.pn-btn-primary:active {
   transform: scale(0.98);
 }
 
+.pn-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pn-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--soc-line);
+  background: var(--pn-subtle-fill);
+  color: var(--soc-text);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 13px;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.pn-btn-secondary:hover {
+  background: var(--pn-subtle-fill-hover);
+  border-color: var(--soc-line-strong);
+}
+
 .soc-skeleton {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.03) 75%);
+  background: linear-gradient(90deg, var(--pn-subtle-fill) 25%, var(--pn-subtle-fill-hover) 50%, var(--pn-subtle-fill) 75%);
   background-size: 200% 100%;
   animation: soc-shimmer 1.6s infinite linear;
   border-radius: 8px;
 }
 
 .soc-panel-enter {
-  animation: soc-fade-up 260ms var(--soc-ease) both;
+  animation: soc-fade-up 220ms var(--soc-ease) both;
 }
 
 @keyframes soc-shimmer {
@@ -139,7 +245,7 @@
 @keyframes soc-fade-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -149,20 +255,57 @@
 
 .soc-eyebrow {
   color: var(--soc-teal);
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.13em;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 .soc-focus:focus-visible {
   outline: 2px solid var(--soc-teal);
-  outline-offset: 3px;
+  outline-offset: 2px;
+}
+
+/* React Flow theme alignment */
+.react-flow__controls {
+  border: 1px solid var(--soc-line) !important;
+  background: var(--soc-panel) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+  box-shadow: var(--pn-shadow-sm) !important;
+}
+
+.react-flow__controls-button {
+  background: var(--soc-panel) !important;
+  border-bottom: 1px solid var(--soc-line) !important;
+  color: var(--soc-text) !important;
+  fill: var(--soc-text) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--soc-panel-hover) !important;
+}
+
+.react-flow__minimap {
+  background: var(--soc-panel) !important;
+  border: 1px solid var(--soc-line) !important;
+  border-radius: 8px !important;
+}
+
+.react-flow__attribution {
+  background: transparent !important;
+  color: var(--soc-faint) !important;
+  font-size: 9px !important;
+  opacity: 0.65;
+}
+
+.react-flow__attribution a {
+  color: var(--soc-faint) !important;
 }
 
 @media (max-width: 767px) {
   .soc-page {
-    padding: 18px;
+    padding: 16px;
   }
 }
 

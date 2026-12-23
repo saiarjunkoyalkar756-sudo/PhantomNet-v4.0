@@ -27,7 +27,8 @@ def test_dashboard_shell_has_a_default_route_and_operator_navigation():
     router_source = ROUTER.read_text(encoding="utf-8")
     sidebar_source = SIDEBAR.read_text(encoding="utf-8")
 
-    assert 'element: <Navigate to="/dashboard" replace />' in router_source
+    assert 'element: <Navigate to="/overview" replace />' in router_source
+    assert "path: 'dashboard'" in router_source
     assert "Command center" in sidebar_source
     assert "Case management" in sidebar_source
     assert "Governed response" in sidebar_source

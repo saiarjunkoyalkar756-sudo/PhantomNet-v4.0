@@ -4,12 +4,13 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ROOT = PROJECT_ROOT / "backend_api"
-MIGRATION_HEAD = "d9e0f1a2b3c4"
+REQUIRED_REVISION = "d9e0f1a2b3c4"
 
 
 def _config(database_path: Path) -> Config:
@@ -76,8 +77,12 @@ def test_autonomous_defense_migration_upgrades_clean_database_to_head(tmp_path):
         } <= assessment_columns
         assert {"credential_id", "tenant_id", "agent_id", "key_id", "public_key_pem", "status", "revoked_at"} <= telemetry_credential_columns
         assert {"nonce_record_id", "tenant_id", "agent_id", "key_id", "nonce", "payload_sha256", "signed_at", "accepted_at"} <= telemetry_nonce_columns
+        script_dir = ScriptDirectory.from_config(config)
+        expected_head = script_dir.get_current_head()
+        revisions = {rev.revision for rev in script_dir.walk_revisions()}
+        assert REQUIRED_REVISION in revisions
         with engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert revision == MIGRATION_HEAD
+        assert revision == expected_head
     finally:
         engine.dispose()
