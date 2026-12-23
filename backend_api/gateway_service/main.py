@@ -66,11 +66,19 @@ from loguru import logger
 # Configure logging at the very top
 setup_logging(level="INFO")
 
+def load_neo4j_password_if_required() -> str | None:
+    """Require NEO4J_PASSWORD only when the Neo4j graph backend is explicitly selected."""
+    backend = os.getenv("PHANTOMNET_GRAPH_BACKEND", "postgres").strip().lower()
+    if backend == "neo4j":
+        return get_secret("NEO4J_PASSWORD")
+    return os.getenv("NEO4J_PASSWORD") or None
+
+
 # Secrets are now fetched when needed and will fail on startup if not set,
 # removing the need for the check_insecure_defaults function.
 JWT_SECRET_KEY = get_secret("JWT_SECRET_KEY")
 DB_PASSWORD = get_secret("DB_PASSWORD")
-NEO4J_PASSWORD = get_secret("NEO4J_PASSWORD")
+NEO4J_PASSWORD = load_neo4j_password_if_required()
 logger.info("Security-critical secrets loaded from environment.")
 
 from backend_api.shared.database import (

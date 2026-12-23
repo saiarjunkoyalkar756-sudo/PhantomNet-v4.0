@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend_api.core.response import success_response
 from backend_api.iam_service.policy import require_capability
 from backend_api.shared.database import (
+    AgentDefinitionRow,
     AgentSessionRow,
     AgentStateRow,
     ExecutionEventRow,
@@ -78,6 +79,7 @@ class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=512)
     priority: TaskPriority = "medium"
     agent_key: str = Field(default="planner", min_length=1, max_length=128)
+    agent_id: UUID | None = None
     agent_session_id: UUID | None = None
     summary: str = Field(default="", max_length=4000)
     steps: list[TaskStepInput] = Field(default_factory=list, max_length=50)
@@ -440,6 +442,34 @@ async def create_task(
         if parent is None:
             raise HTTPException(status_code=404, detail="Referenced agent session not found for tenant.")
 
+    checkpoint_data: dict[str, Any] = {}
+    effective_agent_key = body.agent_key.strip()
+    if body.agent_id is not None:
+        agent_row = (
+            await db.execute(
+                select(AgentDefinitionRow).where(
+                    AgentDefinitionRow.id == body.agent_id,
+                    AgentDefinitionRow.tenant_id == tid,
+                )
+            )
+        ).scalar_one_or_none()
+        if agent_row is None:
+            raise HTTPException(status_code=404, detail="Referenced agent not found for tenant.")
+        if agent_row.status == "archived":
+            raise HTTPException(status_code=409, detail="Archived agents cannot be assigned to new tasks.")
+        effective_agent_key = agent_row.name
+        checkpoint_data = {
+            "agent_snapshot": {
+                "agent_id": str(agent_row.id),
+                "version_number": agent_row.current_version,
+                "name": agent_row.name,
+                "system_instructions": agent_row.system_instructions,
+                "model_provider": agent_row.model_provider,
+                "model_name": agent_row.model_name,
+                "configuration": dict(agent_row.configuration or {}),
+            }
+        }
+
     task = TaskSessionRow(
         tenant_id=tid,
         agent_session_id=body.agent_session_id,
@@ -447,9 +477,9 @@ async def create_task(
         priority=body.priority,
         status="pending",
         progress=0,
-        agent_key=body.agent_key.strip(),
+        agent_key=effective_agent_key,
         summary=body.summary.strip(),
-        checkpoint={},
+        checkpoint=checkpoint_data,
     )
     db.add(task)
     await db.flush()

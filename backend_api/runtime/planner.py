@@ -62,6 +62,14 @@ class AutonomousPlanner:
         task: TaskSessionRow,
         actor: str = "planner",
     ) -> PlannerDecision:
+        agent_snapshot = (task.checkpoint or {}).get("agent_snapshot") or {}
+        event_payload = {}
+        if agent_snapshot.get("agent_id"):
+            event_payload["agent_id"] = agent_snapshot["agent_id"]
+            event_payload["agent_version"] = agent_snapshot.get("version_number")
+            event_payload["model_provider"] = agent_snapshot.get("model_provider")
+            event_payload["model_name"] = agent_snapshot.get("model_name")
+
         await self._events.append_event(
             session,
             tenant_id=tenant_id,
@@ -70,6 +78,7 @@ class AutonomousPlanner:
             actor=actor,
             action="planner.started",
             message=f"Evaluating task '{task.title}'.",
+            payload=event_payload,
         )
 
         existing = (
@@ -92,7 +101,14 @@ class AutonomousPlanner:
             )
         ).scalars().all()
 
-        decision = self._decide(task=task, existing=existing, existing_keys=existing_keys, completed_keys=completed_keys, memories=memories)
+        decision = self._decide(
+            task=task,
+            existing=existing,
+            existing_keys=existing_keys,
+            completed_keys=completed_keys,
+            memories=memories,
+            agent_snapshot=agent_snapshot,
+        )
 
         # Never allow completion if there are still pending/claimed intents or zero completed work.
         has_unfinished = any(i.status in {"pending", "claimed"} for i in existing)
@@ -151,6 +167,7 @@ class AutonomousPlanner:
         existing_keys: set[str],
         completed_keys: set[str],
         memories: list[MemoryRecordRow],
+        agent_snapshot: dict[str, Any] | None = None,
     ) -> PlannerDecision:
         if existing and all(i.status == "completed" for i in existing):
             return PlannerDecision(
@@ -159,8 +176,21 @@ class AutonomousPlanner:
                 intents=[],
             )
 
-        if not existing and self._llm.configured:
+        snap = agent_snapshot or {}
+        effective_llm = self._llm
+        if self._llm.provider == "" and (snap.get("model_provider") or snap.get("model_name")):
+            effective_llm = LlmProviderClient(
+                provider=snap.get("model_provider") or None,
+                model=snap.get("model_name") or None,
+            )
+
+        if not existing and effective_llm.configured:
             memory_context = "\n".join(f"- {m.title}: {m.content[:180]}" for m in memories)
+            custom_instructions = str(snap.get("system_instructions") or "").strip()
+            system_prompt = (
+                f"You are a concise task planner for safe productivity workflows. Return valid JSON only."
+                + (f"\nAgent Instructions:\n{custom_instructions}" if custom_instructions else "")
+            )
             user_prompt = (
                 f"Objective: {wrap_untrusted_log(task.title, max_chars=500)}\n"
                 f"Details: {wrap_untrusted_log(task.summary, max_chars=1500)}\n"
@@ -169,8 +199,8 @@ class AutonomousPlanner:
                 "{\"idempotency_key\": \"...\", \"intent_type\": \"read_document|extract_requirements|summarize|generate_report\", "
                 "\"title\": \"...\", \"objective\": \"...\", \"priority\": 10, \"depends_on\": [], \"input_payload\": {}}]}"
             )
-            raw = self._llm.complete_json(
-                system_prompt="You are a concise task planner for safe productivity workflows. Return valid JSON only.",
+            raw = effective_llm.complete_json(
+                system_prompt=system_prompt,
                 user_prompt=user_prompt,
             )
             if isinstance(raw, dict):
