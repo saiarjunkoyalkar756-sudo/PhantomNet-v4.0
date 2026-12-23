@@ -97,8 +97,8 @@ The following workflow is the fastest way to verify the repository locally. It e
 
 ```bash
 # Clone and enter the repository.
-git clone https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git
-cd PhantomNet-v4.0
+git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
+cd Phantomnet
 
 # Create an isolated Python environment and install repository dependencies.
 python3 -m venv .venv
@@ -110,7 +110,7 @@ pip install -r requirements.txt
 python3 -m pytest -q -p no:cacheprovider
 ```
 
-The current isolated regression gate contains **337 passing tests** and **6 explicitly skipped environment-gated tests**. The skipped checks require Docker or LocalStack and are not silently treated as successful integration validation.
+The isolated regression suite includes unit, contract, runtime, API, and schema tests (some tests are environment-gated for Linux/Docker/LocalStack). Run the command above for the exact count on your platform.
 
 ### Build the Operator Interfaces
 

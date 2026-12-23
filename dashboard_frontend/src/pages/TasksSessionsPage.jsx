@@ -93,7 +93,12 @@ const TasksSessionsPage = () => {
               {filtered.map((task) => (
                 <tr key={task.id} className="transition hover:bg-[var(--pn-subtle-fill)]">
                   <td className="px-4 py-3.5">
-                    <div className="font-medium text-[var(--soc-text)]">{task.title}</div>
+                    <Link
+                      to={`/tasks/${task.id}`}
+                      className="font-medium text-[var(--soc-text)] hover:text-[var(--soc-teal)] hover:underline"
+                    >
+                      {task.title}
+                    </Link>
                     <div className="soc-mono mt-0.5 text-[11px] text-[var(--soc-faint)]">
                       {task.id} · {task.createdAt} · {task.duration}
                     </div>

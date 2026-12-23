@@ -1,0 +1,162 @@
+"""Event-driven Autonomous Execution Engine with budgets, cancellation, and recovery."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from backend_api.runtime.graph_sync import sync_task_to_dual_graphs
+from backend_api.runtime.manager import PlatformManager
+from backend_api.runtime.planner import AutonomousPlanner
+from backend_api.runtime.worker import WorkerPool
+from backend_api.shared.database import AgentIntentRow, MemoryRecordRow, TaskSessionRow
+
+
+class AutonomousEngine:
+    """Runs the persistent planner <-> worker loop with strict execution budgets."""
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        manager: PlatformManager | None = None,
+        planner: AutonomousPlanner | None = None,
+        worker_pool: WorkerPool | None = None,
+        max_iterations: int = 12,
+        max_duration_sec: float = 60.0,
+        no_progress_limit: int = 4,
+    ) -> None:
+        self._session_factory = session_factory
+        self._manager = manager or PlatformManager()
+        self._planner = planner or AutonomousPlanner()
+        self._workers = worker_pool or WorkerPool(session_factory)
+        self._max_iterations = max(1, int(max_iterations))
+        self._max_duration_sec = max(0.5, float(max_duration_sec))
+        self._no_progress_limit = max(1, int(no_progress_limit))
+
+    async def run_task(self, *, tenant_id: UUID, task_id: UUID) -> TaskSessionRow:
+        """Execute a task until completion, failure, pause, cancellation, or budget limit."""
+        started = time.monotonic()
+        no_progress_rounds = 0
+
+        async with self._session_factory() as session:
+            await self._manager.recover_expired_leases(session, tenant_id=tenant_id)
+            task = await self._manager.get_task(session, tenant_id=tenant_id, task_id=task_id)
+            if task.status in {"pending", "created"}:
+                task = await self._manager.transition_task(
+                    session, tenant_id=tenant_id, task_id=task_id, next_status="queued", reason="Engine started task."
+                )
+            if task.status == "queued":
+                task = await self._manager.transition_task(
+                    session, tenant_id=tenant_id, task_id=task_id, next_status="planning", reason="Planner waking up."
+                )
+            await session.commit()
+
+        for _iteration in range(self._max_iterations):
+            if time.monotonic() - started > self._max_duration_sec:
+                async with self._session_factory() as session:
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="Execution duration budget exceeded."
+                    )
+                    await session.commit()
+                    return task
+
+            async with self._session_factory() as session:
+                task = await self._manager.get_task(session, tenant_id=tenant_id, task_id=task_id)
+                if task.status == "cancelling":
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="cancelled", reason="Task cancelled cooperatively."
+                    )
+                    await session.commit()
+                    return task
+                if task.status in {"paused", "cancelled", "completed", "failed", "waiting_for_input"}:
+                    return task
+
+                decision = await self._planner.plan_next(session, tenant_id=tenant_id, task=task)
+                intents = (
+                    await session.execute(
+                        select(AgentIntentRow).where(
+                            AgentIntentRow.tenant_id == tenant_id,
+                            AgentIntentRow.task_id == task_id,
+                        )
+                    )
+                ).scalars().all()
+                await sync_task_to_dual_graphs(session, tenant_id=tenant_id, task=task, intents=list(intents))
+
+                if decision.complete:
+                    task.progress = 100
+                    task.summary = decision.summary or task.summary
+                    # Persist summary as a reusable session memory record
+                    session.add(
+                        MemoryRecordRow(
+                            tenant_id=tenant_id,
+                            source_session_id=task.agent_session_id,
+                            memory_type="episodic",
+                            title=f"Completed: {task.title[:120]}",
+                            content=decision.summary or f"Completed {len(intents)} intents.",
+                            tags=["runtime", "completed"],
+                            confidence=1.0,
+                        )
+                    )
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="completed", reason="All planned intents completed."
+                    )
+                    await session.commit()
+                    return task
+
+                if task.status == "planning":
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="running", reason="Dispatching intents to worker pool."
+                    )
+                await session.commit()
+
+            worked = await self._workers.run_batch(tenant_id=tenant_id, task_id=task_id)
+
+            async with self._session_factory() as session:
+                intents = (
+                    await session.execute(
+                        select(AgentIntentRow).where(
+                            AgentIntentRow.tenant_id == tenant_id,
+                            AgentIntentRow.task_id == task_id,
+                        )
+                    )
+                ).scalars().all()
+                task = await self._manager.get_task(session, tenant_id=tenant_id, task_id=task_id)
+                total = len(intents)
+                done = sum(1 for i in intents if i.status == "completed")
+                failed = sum(1 for i in intents if i.status == "failed")
+                if total > 0:
+                    task.progress = int((done / total) * 100)
+                await sync_task_to_dual_graphs(session, tenant_id=tenant_id, task=task, intents=list(intents))
+
+                if failed > 0 and not any(i.status in {"pending", "claimed"} for i in intents):
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason=f"{failed} intent(s) failed permanently."
+                    )
+                    await session.commit()
+                    return task
+                await session.commit()
+
+            if worked == 0:
+                no_progress_rounds += 1
+                if no_progress_rounds >= self._no_progress_limit:
+                    async with self._session_factory() as session:
+                        task = await self._manager.transition_task(
+                            session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="No-progress limit reached."
+                        )
+                        await session.commit()
+                        return task
+                await asyncio.sleep(0.05)
+            else:
+                no_progress_rounds = 0
+
+        async with self._session_factory() as session:
+            task = await self._manager.transition_task(
+                session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="Max iterations budget exceeded."
+            )
+            await session.commit()
+            return task

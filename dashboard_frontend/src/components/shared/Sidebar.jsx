@@ -34,6 +34,7 @@ const primarySections = [
       { icon: FileSearch, label: 'Findings', to: '/findings' },
       { icon: CheckCircle2, label: 'Approvals', to: '/approvals' },
       { icon: Cpu, label: 'Model Providers', to: '/providers' },
+      { icon: Wrench, label: 'Tools', to: '/tools' },
       { icon: Activity, label: 'Activity & Logs', to: '/activity' },
       { icon: Settings, label: 'Settings', to: '/settings' },
     ],

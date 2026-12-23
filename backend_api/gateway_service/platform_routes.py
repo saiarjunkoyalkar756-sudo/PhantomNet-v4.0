@@ -983,3 +983,642 @@ async def save_workflow_graph(
         message=f"Saved workflow graph ({len(body.nodes)} nodes, {len(body.edges)} edges).",
     )
     return success_response(data={"node_count": len(body.nodes), "edge_count": len(body.edges)})
+
+
+# ---------------------------------------------------------------------------
+# Phase 1: Persistent Lifecycle Controls, Checkpoints & SSE Event Stream
+# ---------------------------------------------------------------------------
+
+import asyncio
+import json
+
+from fastapi import Header
+from fastapi.responses import StreamingResponse
+
+from backend_api.runtime.lifecycle import InvalidLifecycleTransitionError
+from backend_api.runtime.manager import PlatformManager
+from backend_api.shared.database import TaskCheckpointRow
+
+_manager = PlatformManager(event_repo=_event_repo)
+
+
+async def _run_lifecycle_action(
+    *,
+    task_id: UUID,
+    next_status: str,
+    reason: str,
+    current_user: User,
+    db: AsyncSession,
+):
+    tid = _tenant_uuid(current_user)
+    actor = str(getattr(current_user, "username", "operator"))
+    try:
+        task = await _manager.transition_task(
+            db,
+            tenant_id=tid,
+            task_id=task_id,
+            next_status=next_status,
+            actor=actor,
+            reason=reason,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidLifecycleTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return success_response(data=_serialize_task(task))
+
+
+@router.post("/tasks/{task_id}/start")
+async def start_task(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _run_lifecycle_action(
+        task_id=task_id, next_status="queued", reason="Task queued for autonomous execution.", current_user=current_user, db=db
+    )
+
+
+@router.post("/tasks/{task_id}/pause")
+async def pause_task(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _run_lifecycle_action(
+        task_id=task_id, next_status="paused", reason="Task paused by operator.", current_user=current_user, db=db
+    )
+
+
+@router.post("/tasks/{task_id}/resume")
+async def resume_task(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _run_lifecycle_action(
+        task_id=task_id, next_status="running", reason="Task resumed by operator.", current_user=current_user, db=db
+    )
+
+
+@router.post("/tasks/{task_id}/cancel")
+async def cancel_task(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _run_lifecycle_action(
+        task_id=task_id, next_status="cancelling", reason="Cancellation requested by operator.", current_user=current_user, db=db
+    )
+
+
+@router.post("/tasks/{task_id}/retry")
+async def retry_task(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _run_lifecycle_action(
+        task_id=task_id, next_status="queued", reason="Task requeued for retry by operator.", current_user=current_user, db=db
+    )
+
+
+@router.get("/tasks/{task_id}/checkpoints")
+async def list_task_checkpoints(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    tid = _tenant_uuid(current_user)
+    try:
+        await _manager.get_task(db, tenant_id=tid, task_id=task_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    rows = (
+        await db.execute(
+            select(TaskCheckpointRow)
+            .where(TaskCheckpointRow.task_id == task_id, TaskCheckpointRow.tenant_id == tid)
+            .order_by(TaskCheckpointRow.sequence_no.asc())
+        )
+    ).scalars().all()
+    return success_response(
+        data={
+            "items": [
+                {
+                    "id": str(r.id),
+                    "sequence_no": r.sequence_no,
+                    "task_status": r.task_status,
+                    "state_snapshot": dict(r.state_snapshot or {}),
+                    "created_at": _iso(r.created_at),
+                }
+                for r in rows
+            ]
+        }
+    )
+
+
+@router.get("/tasks/{task_id}/events/stream")
+async def stream_task_events(
+    task_id: UUID,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    max_events: int = Query(default=100, ge=1, le=200),
+    follow: bool = Query(default=False),
+    max_wait_sec: float = Query(default=15.0, ge=0.5, le=60.0),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Tenant-safe Server-Sent Events (SSE) stream with Last-Event-ID replay, live tailing, and heartbeats."""
+    tid = _tenant_uuid(current_user)
+    try:
+        await _manager.get_task(db, tenant_id=tid, task_id=task_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    async def _fetch_events(session: AsyncSession) -> list[ExecutionEventRow]:
+        return list(
+            (
+                await session.execute(
+                    select(ExecutionEventRow)
+                    .where(ExecutionEventRow.tenant_id == tid, ExecutionEventRow.task_id == task_id)
+                    .order_by(ExecutionEventRow.created_at.asc())
+                    .limit(max_events)
+                )
+            ).scalars().all()
+        )
+
+    initial_rows = await _fetch_events(db)
+    seen_last = last_event_id is None
+    replay_items = []
+    seen_ids: set[str] = set()
+    for row in initial_rows:
+        rid = str(row.id)
+        if not seen_last:
+            seen_ids.add(rid)
+            if rid == last_event_id:
+                seen_last = True
+            continue
+        seen_ids.add(rid)
+        replay_items.append(_serialize_event(row))
+
+    async def event_generator():
+        for item in replay_items:
+            yield f"id: {item['id']}\nevent: {item['action']}\ndata: {json.dumps(item)}\n\n"
+            await asyncio.sleep(0)
+        yield f": heartbeat {datetime.now(timezone.utc).isoformat()}\n\n"
+
+        if not follow:
+            return
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max_wait_sec
+        while loop.time() < deadline:
+            await asyncio.sleep(0.5)
+            async with AsyncSessionLocal() as tail_db:
+                rows = await _fetch_events(tail_db)
+                for row in rows:
+                    rid = str(row.id)
+                    if rid in seen_ids:
+                        continue
+                    seen_ids.add(rid)
+                    item = _serialize_event(row)
+                    yield f"id: {item['id']}\nevent: {item['action']}\ndata: {json.dumps(item)}\n\n"
+                task_row = await _manager.get_task(tail_db, tenant_id=tid, task_id=task_id)
+                if task_row.status in {"completed", "failed", "cancelled"}:
+                    yield f": done {task_row.status}\n\n"
+                    return
+            yield f": heartbeat {datetime.now(timezone.utc).isoformat()}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Autonomous Planner / Worker Execution & Dual Graph Inspection
+# ---------------------------------------------------------------------------
+
+from backend_api.runtime.engine import AutonomousEngine
+from backend_api.runtime.graph_sync import CONTEXT_SCOPE, EXECUTION_SCOPE
+from backend_api.runtime.worker import WorkerPool
+from backend_api.shared.database import AgentIntentRow, AsyncSessionLocal, GraphAnchorRow
+
+
+@router.get("/tasks/{task_id}/intents")
+async def list_task_intents(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    tid = _tenant_uuid(current_user)
+    try:
+        await _manager.get_task(db, tenant_id=tid, task_id=task_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    rows = (
+        await db.execute(
+            select(AgentIntentRow)
+            .where(AgentIntentRow.tenant_id == tid, AgentIntentRow.task_id == task_id)
+            .order_by(AgentIntentRow.priority.asc(), AgentIntentRow.created_at.asc())
+        )
+    ).scalars().all()
+    return success_response(
+        data={
+            "items": [
+                {
+                    "id": str(r.id),
+                    "idempotency_key": r.idempotency_key,
+                    "intent_type": r.intent_type,
+                    "title": r.title,
+                    "status": r.status,
+                    "priority": r.priority,
+                    "depends_on": list(r.depends_on_json or []),
+                    "attempts": r.attempts,
+                    "max_attempts": r.max_attempts,
+                    "output_payload": dict(r.output_payload or {}),
+                    "last_error": r.last_error,
+                }
+                for r in rows
+            ]
+        }
+    )
+
+
+from backend_api.runtime.scheduler import BackgroundExecutionManager
+
+_bg_manager = BackgroundExecutionManager(AsyncSessionLocal, manager=_manager)
+
+
+@router.post("/tasks/{task_id}/run", status_code=status.HTTP_202_ACCEPTED)
+async def execute_task_autonomously(
+    task_id: UUID,
+    concurrency: int = Query(default=2, ge=1, le=8),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Enqueue and launch a tracked background autonomous runner; returns promptly with persisted status."""
+    tid = _tenant_uuid(current_user)
+    try:
+        await _manager.get_task(db, tenant_id=tid, task_id=task_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await db.commit()
+
+    task, started_new = await _bg_manager.start_background(
+        tenant_id=tid,
+        task_id=task_id,
+        concurrency=concurrency,
+    )
+    return success_response(
+        data={
+            **_serialize_task(task),
+            "background_started": started_new,
+            "already_running": not started_new,
+        }
+    )
+
+
+@router.get("/graphs/dual")
+async def get_dual_graphs(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return separate Context Graph, Execution Graph, and provenance GraphAnchors for the tenant."""
+    tid = _tenant_uuid(current_user)
+    all_nodes = (
+        await db.execute(
+            select(GraphNodeRow).where(
+                GraphNodeRow.tenant_id == tid,
+                GraphNodeRow.graph_scope.in_([CONTEXT_SCOPE, EXECUTION_SCOPE]),
+            )
+        )
+    ).scalars().all()
+    all_edges = (
+        await db.execute(
+            select(GraphEdgeRow).where(
+                GraphEdgeRow.tenant_id == tid,
+                GraphEdgeRow.graph_scope.in_([CONTEXT_SCOPE, EXECUTION_SCOPE]),
+            )
+        )
+    ).scalars().all()
+    anchors = (
+        await db.execute(select(GraphAnchorRow).where(GraphAnchorRow.tenant_id == tid))
+    ).scalars().all()
+
+    key_by_id = {n.id: n.node_key for n in all_nodes}
+
+    def _pack(scope: str):
+        nodes = [
+            {"id": n.node_key, "type": n.node_type, "label": n.label, "attributes": dict(n.attributes or {})}
+            for n in all_nodes
+            if n.graph_scope == scope
+        ]
+        edges = [
+            {
+                "source": key_by_id[e.source_node_id],
+                "target": key_by_id[e.target_node_id],
+                "relation": e.relation,
+            }
+            for e in all_edges
+            if e.graph_scope == scope and e.source_node_id in key_by_id and e.target_node_id in key_by_id
+        ]
+        return {"nodes": nodes, "edges": edges}
+
+    return success_response(
+        data={
+            "context_graph": _pack(CONTEXT_SCOPE),
+            "execution_graph": _pack(EXECUTION_SCOPE),
+            "anchors": [
+                {
+                    "id": str(a.id),
+                    "execution_node_key": key_by_id.get(a.execution_node_id),
+                    "context_node_key": key_by_id.get(a.context_node_id),
+                    "anchor_type": a.anchor_type,
+                    "provenance_note": a.provenance_note,
+                }
+                for a in anchors
+            ],
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Memory Search, Usage Tracking, Tool Registry & Human Interactions
+# ---------------------------------------------------------------------------
+
+from backend_api.iam_service.policy import ROLE_CAPABILITIES
+from backend_api.runtime.interactions import HumanInteractionService, InteractionConflictError
+from backend_api.runtime.memory_service import search_memory_records
+from backend_api.runtime.tool_registry import ProductivityToolRegistry, ToolPermissionError
+from backend_api.shared.database import HumanInteractionRow, ProviderUsageRow
+
+_tool_registry = ProductivityToolRegistry()
+_interaction_service = HumanInteractionService(manager=_manager, event_repo=_event_repo)
+
+
+class ToolInvokePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    input: dict[str, Any] = Field(default_factory=dict)
+    task_id: UUID | None = None
+
+
+class InteractionCreatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=4000)
+    interaction_type: Literal["clarification", "approval"] = "clarification"
+    options: list[str] = Field(default_factory=list, max_length=10)
+
+
+class InteractionRespondPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    response_text: str = Field(min_length=1, max_length=4000)
+
+
+@router.get("/memory/search")
+async def search_memory(
+    q: str = Query(default="", max_length=256),
+    memory_type: MemoryType | None = Query(default=None),
+    scope_tag: str | None = Query(default=None, max_length=64),
+    max_age_days: int | None = Query(default=None, ge=1, le=3650),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Keyword & tag relevance search across tenant memory (not vector/semantic search)."""
+    items = await search_memory_records(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        query=q,
+        memory_type=memory_type,
+        scope_tag=scope_tag,
+        max_age_days=max_age_days,
+        limit=limit,
+    )
+    return success_response(data={"items": items, "match_mode": "keyword_and_tag"})
+
+
+@router.get("/usage")
+async def get_provider_usage(
+    task_id: UUID | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    tid = _tenant_uuid(current_user)
+    filters = [ProviderUsageRow.tenant_id == tid]
+    if task_id is not None:
+        filters.append(ProviderUsageRow.task_id == task_id)
+    rows = (
+        await db.execute(
+            select(ProviderUsageRow).where(*filters).order_by(ProviderUsageRow.created_at.desc()).limit(limit)
+        )
+    ).scalars().all()
+    total_input = sum(r.input_tokens for r in rows)
+    total_output = sum(r.output_tokens for r in rows)
+    return success_response(
+        data={
+            "total_input_tokens": total_input,
+            "total_output_tokens": total_output,
+            "items": [
+                {
+                    "id": str(r.id),
+                    "task_id": str(r.task_id) if r.task_id else None,
+                    "provider": r.provider,
+                    "model": r.model,
+                    "role": r.role,
+                    "input_tokens": r.input_tokens,
+                    "output_tokens": r.output_tokens,
+                    "latency_ms": r.latency_ms,
+                    "status": r.status,
+                    "error_message": r.error_message,
+                    "created_at": _iso(r.created_at),
+                }
+                for r in rows
+            ],
+        }
+    )
+
+
+@router.get("/tools")
+async def list_registered_tools(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    return success_response(data={"items": _tool_registry.list_tools()})
+
+
+@router.post("/tools/{tool_id}/invoke")
+async def invoke_registered_tool(
+    tool_id: str,
+    body: ToolInvokePayload,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    role = str(getattr(current_user, "role", "")).strip().lower()
+    caps = ROLE_CAPABILITIES.get(role, frozenset())
+    try:
+        result = await _tool_registry.invoke(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            tool_id=tool_id,
+            raw_input=body.input,
+            granted_capabilities=caps,
+            task_id=body.task_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ToolPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(data=result)
+
+
+@router.post("/tasks/{task_id}/interactions", status_code=status.HTTP_201_CREATED)
+async def create_task_interaction(
+    task_id: UUID,
+    body: InteractionCreatePayload,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        row = await _interaction_service.request_input(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            task_id=task_id,
+            question=body.question,
+            interaction_type=body.interaction_type,
+            options=body.options,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(
+        data={
+            "id": str(row.id),
+            "task_id": str(row.task_id),
+            "interaction_type": row.interaction_type,
+            "question": row.question,
+            "options": list(row.options_json or []),
+            "status": row.status,
+            "created_at": _iso(row.created_at),
+        }
+    )
+
+
+@router.get("/tasks/{task_id}/interactions")
+async def list_task_interactions(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    tid = _tenant_uuid(current_user)
+    rows = (
+        await db.execute(
+            select(HumanInteractionRow)
+            .where(HumanInteractionRow.tenant_id == tid, HumanInteractionRow.task_id == task_id)
+            .order_by(HumanInteractionRow.created_at.desc())
+        )
+    ).scalars().all()
+    return success_response(
+        data={
+            "items": [
+                {
+                    "id": str(r.id),
+                    "task_id": str(r.task_id),
+                    "interaction_type": r.interaction_type,
+                    "question": r.question,
+                    "options": list(r.options_json or []),
+                    "response_text": r.response_text,
+                    "status": r.status,
+                    "responded_by": r.responded_by,
+                    "created_at": _iso(r.created_at),
+                    "responded_at": _iso(r.responded_at),
+                }
+                for r in rows
+            ]
+        }
+    )
+
+
+@router.post("/interactions/{interaction_id}/respond")
+async def respond_task_interaction(
+    interaction_id: UUID,
+    body: InteractionRespondPayload,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        row = await _interaction_service.respond(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            interaction_id=interaction_id,
+            response_text=body.response_text,
+            responded_by=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InteractionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return success_response(
+        data={
+            "id": str(row.id),
+            "task_id": str(row.task_id),
+            "status": row.status,
+            "response_text": row.response_text,
+            "responded_by": row.responded_by,
+            "responded_at": _iso(row.responded_at),
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Secret-Free Provider Configuration Status
+# ---------------------------------------------------------------------------
+
+import os
+
+
+@router.get("/providers/status")
+async def get_providers_status(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    """Return non-secret configuration status of supported LLM providers in llm_client.py."""
+    active_provider = os.getenv("PHANTOMNET_AI_PROVIDER", "").strip().lower()
+    active_model = os.getenv("PHANTOMNET_AI_MODEL", "").strip()
+    has_api_key = bool(os.getenv("PHANTOMNET_AI_API_KEY", "").strip())
+    ollama_url = os.getenv("PHANTOMNET_OLLAMA_URL", "http://127.0.0.1:11434").strip()
+
+    items = [
+        {
+            "provider_key": "gemini",
+            "name": "Google Gemini",
+            "configured": active_provider == "gemini" and has_api_key,
+            "active": active_provider == "gemini",
+            "default_model": active_model if active_provider == "gemini" and active_model else "gemini-2.5-flash",
+            "available_models": ["gemini-2.5-flash", "gemini-2.5-pro"],
+            "env_hint": "PHANTOMNET_AI_PROVIDER=gemini + PHANTOMNET_AI_API_KEY",
+        },
+        {
+            "provider_key": "openai",
+            "name": "OpenAI",
+            "configured": active_provider == "openai" and has_api_key,
+            "active": active_provider == "openai",
+            "default_model": active_model if active_provider == "openai" and active_model else "gpt-4o-mini",
+            "available_models": ["gpt-4o-mini", "gpt-4o"],
+            "env_hint": "PHANTOMNET_AI_PROVIDER=openai + PHANTOMNET_AI_API_KEY",
+        },
+        {
+            "provider_key": "ollama",
+            "name": "Ollama (Local)",
+            "configured": active_provider == "ollama" and bool(ollama_url),
+            "active": active_provider == "ollama",
+            "default_model": active_model if active_provider == "ollama" and active_model else "llama3.2",
+            "available_models": ["llama3.2", "qwen2.5-coder", "mistral"],
+            "env_hint": f"PHANTOMNET_AI_PROVIDER=ollama + PHANTOMNET_OLLAMA_URL ({ollama_url})",
+        },
+    ]
+    return success_response(data={"active_provider": active_provider or None, "items": items})

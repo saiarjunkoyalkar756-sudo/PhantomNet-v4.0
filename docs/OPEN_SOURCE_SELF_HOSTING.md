@@ -24,8 +24,8 @@
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git
-cd PhantomNet-v4.0
+git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
+cd Phantomnet
 Copy-Item deploy\community\.env.example deploy\community\.env
 # Edit deploy\community\.env and set strong passwords & JWT_SECRET_KEY
 docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env up -d --build
@@ -33,8 +33,8 @@ docker compose -f deploy/community/docker-compose.yml --env-file deploy/communit
 
 ### Linux / macOS
 ```bash
-git clone https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git
-cd PhantomNet-v4.0
+git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
+cd Phantomnet
 cp deploy/community/.env.example deploy/community/.env
 # Edit deploy/community/.env and set strong passwords & JWT_SECRET_KEY
 docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env up -d --build

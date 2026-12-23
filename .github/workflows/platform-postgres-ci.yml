@@ -1,0 +1,108 @@
+name: Platform & PostgreSQL 16 Verification
+
+on:
+  push:
+    branches: [main, feat/modern-agent-platform]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres16-migrations-and-runtime:
+    name: PostgreSQL 16 migrations + Phase 1-5 tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: phantomnet_ci
+          POSTGRES_USER: phantomnet_ci
+          POSTGRES_PASSWORD: ci-ephemeral-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U phantomnet_ci -d phantomnet_ci"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      ENVIRONMENT: testing
+      DATABASE_URL: postgresql+asyncpg://phantomnet_ci:ci-ephemeral-password@127.0.0.1:5432/phantomnet_ci
+      DB_PASSWORD: ci-ephemeral-password
+      REDIS_URL: redis://127.0.0.1:6379/0
+      JWT_SECRET_KEY: ci-ephemeral-jwt-secret-key-at-least-32-chars
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Verify PostgreSQL 16 upgrade -> downgrade -> upgrade
+        run: |
+          python -m alembic -c backend_api/alembic.ini upgrade head
+          python -m alembic -c backend_api/alembic.ini downgrade d9e0f1a2b3c4
+          python -m alembic -c backend_api/alembic.ini upgrade head
+      - name: Run Phase 1-5 & platform regression tests
+        run: |
+          python -m pytest -v -p no:cacheprovider \
+            tests/test_studio_phase5.py \
+            tests/test_runtime_phase3.py \
+            tests/test_runtime_phase2.py \
+            tests/test_runtime_phase1.py \
+            tests/test_platform_api.py \
+            tests/test_postgres_agent_platform_schema.py \
+            tests/test_autonomous_defense_migration.py \
+            tests/test_dashboard_soc_console_contract.py
+
+  frontend-quality:
+    name: Frontend lint, Vitest, and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard_frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard_frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  compose-and-docker-check:
+    name: Community Compose validation & Docker image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate community Compose manifest
+        run: |
+          cp deploy/community/.env.example deploy/community/.env
+          docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env config --quiet
+      - name: Build frontend image
+        run: docker build -t phantomnet-frontend:ci dashboard_frontend
+      - name: Build backend image
+        run: docker build -f backend_api/gateway_service/Dockerfile -t phantomnet-backend:ci .

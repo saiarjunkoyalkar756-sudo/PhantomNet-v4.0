@@ -1,21 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
-import { RotateCcw, Search, X } from 'lucide-react';
+import { Link2, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
+import { fetchDualGraphs } from '@/services/platform.service';
 import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
 
 const NODE_COLORS = {
   session: '#14b8a6',
   entity: '#60a5fa',
+  document: '#60a5fa',
+  goal: '#14b8a6',
+  intent: '#fb923c',
+  result: '#34d399',
   finding: '#fb923c',
   evidence: '#a78bfa',
   fact: '#34d399',
 };
 
-const NODE_TYPES = ['all', 'session', 'entity', 'finding', 'evidence', 'fact'];
-
 const ExplorationGraphPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { knowledgeGraph } = usePlatformStore();
+
+  const [graphView, setGraphView] = useState('context'); // 'context' | 'execution'
+  const [liveData, setLiveData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
   const svgRef = useRef(null);
   const containerRef = useRef(null);
   const [search, setSearch] = useState('');
@@ -23,33 +34,87 @@ const ExplorationGraphPage = () => {
   const [selectedNode, setSelectedNode] = useState(null);
   const [simSeed, setSimSeed] = useState(0);
 
+  const loadDual = useCallback(async () => {
+    if (demoMode) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchDualGraphs();
+      setLiveData(res);
+    } catch (err) {
+      setError(err?.message || 'Unable to load dual graphs from backend API.');
+      setLiveData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [demoMode]);
+
+  useEffect(() => {
+    loadDual();
+  }, [loadDual]);
+
+  // Authenticated mode uses ONLY real API data (never silently falls back to demo fixtures)
+  const activeGraph = useMemo(() => {
+    if (demoMode) {
+      return {
+        nodes: knowledgeGraph.nodes,
+        links: knowledgeGraph.links,
+        anchors: [],
+      };
+    }
+    const raw =
+      graphView === 'execution'
+        ? liveData?.execution_graph
+        : liveData?.context_graph;
+    const nodes = (raw?.nodes || []).map((n) => ({
+      id: n.id,
+      label: n.label || n.id,
+      type: n.type || 'entity',
+      weight: n.type === 'goal' ? 10 : 6,
+      description: Object.entries(n.attributes || {})
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .join(' · ') || `${n.type} node`,
+    }));
+    const links = (raw?.edges || []).map((e) => ({
+      source: e.source,
+      target: e.target,
+      relation: e.relation,
+    }));
+    return { nodes, links, anchors: liveData?.anchors || [] };
+  }, [demoMode, knowledgeGraph, liveData, graphView]);
+
+  const availableTypes = useMemo(() => {
+    const types = new Set(activeGraph.nodes.map((n) => n.type));
+    return ['all', ...Array.from(types).sort()];
+  }, [activeGraph.nodes]);
+
   const filteredData = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const visibleNodes = knowledgeGraph.nodes.filter((n) => {
+    const visibleNodes = activeGraph.nodes.filter((n) => {
       if (typeFilter !== 'all' && n.type !== typeFilter) return false;
       if (!q) return true;
       return (
         n.label.toLowerCase().includes(q) ||
-        n.description.toLowerCase().includes(q) ||
+        (n.description || '').toLowerCase().includes(q) ||
         n.type.toLowerCase().includes(q)
       );
     });
     const visibleIds = new Set(visibleNodes.map((n) => n.id));
-    const visibleLinks = knowledgeGraph.links.filter(
+    const visibleLinks = activeGraph.links.filter(
       (l) => visibleIds.has(l.source) && visibleIds.has(l.target)
     );
     return {
       nodes: visibleNodes.map((n) => ({ ...n })),
       links: visibleLinks.map((l) => ({ ...l })),
     };
-  }, [knowledgeGraph, search, typeFilter]);
+  }, [activeGraph, search, typeFilter]);
 
   const relatedLinks = useMemo(() => {
     if (!selectedNode) return [];
-    return knowledgeGraph.links.filter(
+    return activeGraph.links.filter(
       (l) => l.source === selectedNode.id || l.target === selectedNode.id
     );
-  }, [knowledgeGraph, selectedNode]);
+  }, [activeGraph.links, selectedNode]);
 
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -63,30 +128,20 @@ const ExplorationGraphPage = () => {
     svg.selectAll('*').remove();
     svg.attr('viewBox', [0, 0, width, height]);
 
+    if (filteredData.nodes.length === 0) return undefined;
+
     const zoomLayer = svg.append('g');
-    const zoom = d3
-      .zoom()
-      .scaleExtent([0.4, 3.2])
-      .on('zoom', (event) => {
-        zoomLayer.attr('transform', event.transform);
-      });
+    const zoom = d3.zoom().scaleExtent([0.4, 3.2]).on('zoom', (event) => {
+      zoomLayer.attr('transform', event.transform);
+    });
     svg.call(zoom);
 
     const simulation = d3
       .forceSimulation(filteredData.nodes)
-      .force(
-        'link',
-        d3
-          .forceLink(filteredData.links)
-          .id((d) => d.id)
-          .distance(128)
-      )
+      .force('link', d3.forceLink(filteredData.links).id((d) => d.id).distance(128))
       .force('charge', d3.forceManyBody().strength(-520))
       .force('center', d3.forceCenter(width / 2, height / 2))
-      .force(
-        'collide',
-        d3.forceCollide().radius((d) => 28 + (d.weight || 5) * 1.6)
-      );
+      .force('collide', d3.forceCollide().radius((d) => 28 + (d.weight || 5) * 1.6));
 
     const link = zoomLayer
       .append('g')
@@ -156,7 +211,7 @@ const ExplorationGraphPage = () => {
       .attr('paint-order', 'stroke')
       .attr('pointer-events', 'none');
 
-    const highlightNeighborhood = (activeId) => {
+    const highlight = (activeId) => {
       if (!activeId) {
         node.attr('opacity', 1);
         link.attr('stroke-opacity', 0.45).attr('stroke', '#64748b').attr('stroke-width', 1.4);
@@ -181,11 +236,6 @@ const ExplorationGraphPage = () => {
           const s = typeof l.source === 'object' ? l.source.id : l.source;
           const t = typeof l.target === 'object' ? l.target.id : l.target;
           return s === activeId || t === activeId ? '#14b8a6' : '#64748b';
-        })
-        .attr('stroke-width', (l) => {
-          const s = typeof l.source === 'object' ? l.source.id : l.source;
-          const t = typeof l.target === 'object' ? l.target.id : l.target;
-          return s === activeId || t === activeId ? 2.2 : 1.2;
         });
       linkLabel.attr('opacity', (l) => {
         const s = typeof l.source === 'object' ? l.source.id : l.source;
@@ -195,17 +245,17 @@ const ExplorationGraphPage = () => {
     };
 
     node
-      .on('mouseenter', (_, d) => highlightNeighborhood(d.id))
-      .on('mouseleave', () => highlightNeighborhood(selectedNode?.id || null))
+      .on('mouseenter', (_, d) => highlight(d.id))
+      .on('mouseleave', () => highlight(selectedNode?.id || null))
       .on('click', (event, d) => {
         event.stopPropagation();
         setSelectedNode(d);
-        highlightNeighborhood(d.id);
+        highlight(d.id);
       });
 
     svg.on('click', () => {
       setSelectedNode(null);
-      highlightNeighborhood(null);
+      highlight(null);
     });
 
     simulation.on('tick', () => {
@@ -224,57 +274,90 @@ const ExplorationGraphPage = () => {
       node.attr('transform', (d) => `translate(${d.x},${d.y})`);
     });
 
-    if (selectedNode) {
-      highlightNeighborhood(selectedNode.id);
-    }
+    if (selectedNode) highlight(selectedNode.id);
 
-    return () => {
-      simulation.stop();
-    };
+    return () => simulation.stop();
   }, [filteredData, selectedNode, simSeed]);
 
   return (
     <div className="soc-page soc-panel-enter mx-auto flex max-w-[1480px] flex-col gap-4">
       <PageTitle
-        eyebrow="Exploration & Knowledge Graph"
-        title="Knowledge Relationships"
-        description="Interactive D3 force-directed graph connecting sessions, entities, findings, facts, and evidence."
+        eyebrow="Dual Graph Explorer"
+        title={graphView === 'execution' ? 'Execution Graph' : 'Context Graph'}
+        description="Explore persistent Context Graph knowledge and task Execution Graphs separately, linked by provenance anchors."
         actions={
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setTypeFilter('all');
-              setSelectedNode(null);
-              setSimSeed((s) => s + 1);
-            }}
-            className="pn-btn-secondary"
-          >
-            <RotateCcw size={13} /> Reset Layout
-          </button>
+          <>
+            {!demoMode && (
+              <button type="button" onClick={loadDual} className="pn-btn-secondary">
+                <RefreshCw size={13} /> Refresh
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setTypeFilter('all');
+                setSelectedNode(null);
+                setSimSeed((s) => s + 1);
+              }}
+              className="pn-btn-secondary"
+            >
+              <RotateCcw size={13} /> Reset Layout
+            </button>
+          </>
         }
       />
 
-      <DemoNotice message="Rendered with D3 force simulation using local demo graph records. Drag nodes, scroll to zoom, hover to highlight relationships, or click a node to inspect provenance." />
+      {demoMode && (
+        <DemoNotice message="Demo mode displays local sample knowledge graph data. Sign in with a backend connection to inspect live Context Graph, Execution Graph, and provenance anchors from PostgreSQL." />
+      )}
+      {error && (
+        <div role="alert" className="rounded-lg border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] px-4 py-2.5 text-xs text-[var(--soc-sev-critical)]">
+          {error}
+        </div>
+      )}
+
+      {!demoMode && (
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'context', label: `Context Graph (${liveData?.context_graph?.nodes?.length || 0})` },
+            { id: 'execution', label: `Execution Graph (${liveData?.execution_graph?.nodes?.length || 0})` },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setGraphView(opt.id);
+                setSelectedNode(null);
+                setTypeFilter('all');
+              }}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                graphView === opt.id
+                  ? 'border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] text-[var(--pn-active-text)]'
+                  : 'border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] text-[var(--soc-muted)]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative max-w-xs flex-1">
-          <Search
-            size={14}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--soc-faint)]"
-          />
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--soc-faint)]" />
           <input
             id="exploration-search"
             name="exploration-search"
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search entities, facts, findings..."
+            placeholder="Search nodes..."
             className="pn-input pn-input-search"
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {NODE_TYPES.map((t) => (
+          {availableTypes.map((t) => (
             <button
               key={t}
               type="button"
@@ -285,12 +368,7 @@ const ExplorationGraphPage = () => {
                   : 'border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] text-[var(--soc-muted)] hover:text-[var(--soc-text)]'
               }`}
             >
-              {t !== 'all' && (
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: NODE_COLORS[t] }}
-                />
-              )}
+              {t !== 'all' && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: NODE_COLORS[t] || '#94a3b8' }} />}
               {t}
             </button>
           ))}
@@ -298,13 +376,16 @@ const ExplorationGraphPage = () => {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div
-          ref={containerRef}
-          className={`soc-card relative h-[580px] overflow-hidden ${
-            selectedNode ? 'lg:col-span-9' : 'lg:col-span-12'
-          }`}
-        >
-          <svg ref={svgRef} className="h-full w-full" aria-label="Exploration knowledge graph" />
+        <div ref={containerRef} className={`soc-card relative h-[560px] overflow-hidden ${selectedNode ? 'lg:col-span-9' : 'lg:col-span-12'}`}>
+          {loading ? (
+            <div className="flex h-full items-center justify-center text-xs text-[var(--soc-faint)]">Loading graph...</div>
+          ) : filteredData.nodes.length === 0 ? (
+            <div className="flex h-full items-center justify-center text-xs text-[var(--soc-faint)]">
+              No nodes in this graph scope yet. Run an autonomous task to populate Context &amp; Execution graphs.
+            </div>
+          ) : (
+            <svg ref={svgRef} className="h-full w-full" aria-label="Dual graph explorer" />
+          )}
           <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)]/90 px-3 py-1.5 text-[10px] text-[var(--soc-muted)] backdrop-blur">
             <span>{filteredData.nodes.length} nodes</span>
             <span>·</span>
@@ -318,45 +399,25 @@ const ExplorationGraphPage = () => {
           <aside className="soc-card flex flex-col p-4 lg:col-span-3">
             <div className="flex items-start justify-between gap-2 border-b border-[var(--soc-line)] pb-3">
               <div>
-                <span
-                  className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em]"
-                  style={{ color: NODE_COLORS[selectedNode.type] || 'var(--soc-teal)' }}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: NODE_COLORS[selectedNode.type] }}
-                  />
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em]" style={{ color: NODE_COLORS[selectedNode.type] || 'var(--soc-teal)' }}>
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: NODE_COLORS[selectedNode.type] || '#94a3b8' }} />
                   {selectedNode.type}
                 </span>
-                <h2 className="mt-1 text-sm font-semibold text-[var(--soc-text)]">
-                  {selectedNode.label}
-                </h2>
+                <h2 className="mt-1 text-sm font-semibold text-[var(--soc-text)]">{selectedNode.label}</h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedNode(null)}
-                className="rounded-md p-1 text-[var(--soc-faint)] hover:bg-[var(--pn-subtle-fill-hover)] hover:text-[var(--soc-text)]"
-                aria-label="Close detail panel"
-              >
+              <button type="button" onClick={() => setSelectedNode(null)} className="rounded-md p-1 text-[var(--soc-faint)] hover:bg-[var(--pn-subtle-fill-hover)]" aria-label="Close detail panel">
                 <X size={14} />
               </button>
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-[var(--soc-muted)]">
-              {selectedNode.description}
-            </p>
+            <p className="mt-3 text-xs leading-relaxed text-[var(--soc-muted)]">{selectedNode.description}</p>
             <div className="mt-4 border-t border-[var(--soc-line)] pt-3">
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--soc-faint)]">
-                Relationships ({relatedLinks.length})
-              </p>
-              <div className="custom-scrollbar max-h-[340px] space-y-1.5 overflow-y-auto">
+              <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--soc-faint)]">Relationships ({relatedLinks.length})</p>
+              <div className="custom-scrollbar max-h-[300px] space-y-1.5 overflow-y-auto">
                 {relatedLinks.map((l, idx) => {
                   const isOut = l.source === selectedNode.id;
                   const otherId = isOut ? l.target : l.source;
                   return (
-                    <div
-                      key={`${l.source}-${l.target}-${idx}`}
-                      className="rounded-md border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-2.5 py-1.5 text-[11px]"
-                    >
+                    <div key={`${l.source}-${l.target}-${idx}`} className="rounded-md border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-2.5 py-1.5 text-[11px]">
                       <span className="soc-mono text-[var(--soc-teal)]">{l.relation}</span>
                       <span className="mx-1.5 text-[var(--soc-faint)]">{isOut ? '→' : '←'}</span>
                       <span className="soc-mono text-[var(--soc-text)]">{otherId}</span>
@@ -368,6 +429,23 @@ const ExplorationGraphPage = () => {
           </aside>
         )}
       </div>
+
+      {!demoMode && activeGraph.anchors.length > 0 && (
+        <div className="soc-card p-4">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-[var(--soc-faint)]">
+            <Link2 size={13} className="text-[var(--soc-teal)]" /> Provenance Anchors ({activeGraph.anchors.length})
+          </h2>
+          <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+            {activeGraph.anchors.map((a) => (
+              <div key={a.id} className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-3 py-2 text-xs">
+                <span className="soc-mono text-[var(--soc-text)]">{a.execution_node_key}</span>
+                <span className="mx-2 text-[var(--soc-teal)]">{a.anchor_type} →</span>
+                <span className="soc-mono text-[var(--soc-blue)]">{a.context_node_key}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

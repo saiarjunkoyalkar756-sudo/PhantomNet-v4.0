@@ -1,0 +1,40 @@
+# Git & local metadata
+.git
+.github
+.gitignore
+.aider*
+
+# Secrets & environment files (never bake into images)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python caches & virtualenvs
+__pycache__
+*.py[cod]
+*.pyo
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.venv
+venv
+env
+*.db
+*.sqlite
+*.sqlite3
+
+# Node & build outputs
+node_modules
+dashboard_frontend/node_modules
+dashboard_frontend/dist
+phantomnet-website/node_modules
+phantomnet-website/.next
+
+# Logs & temporary files
+*.log
+artifacts
+coverage
+tmp

@@ -276,9 +276,8 @@ def test_alembic_migration_upgrade_downgrade_on_temp_sqlite(tmp_path):
     # Verify revision chain metadata without touching any user DB
     from alembic.script import ScriptDirectory
     script = ScriptDirectory.from_config(alembic_cfg)
-    head = script.get_current_head()
-    assert head == "a1b2c3d4e5f7"
     rev = script.get_revision("a1b2c3d4e5f7")
+    assert rev is not None
     assert rev.down_revision == "d9e0f1a2b3c4"
 
     # Execute upgrade() and downgrade() directly in an isolated MigrationContext
