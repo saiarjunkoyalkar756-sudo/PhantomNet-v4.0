@@ -1,4 +1,5 @@
 import asyncio
+import os
 from logging.config import fileConfig
 
 from sqlalchemy import pool
@@ -10,6 +11,12 @@ from alembic import context
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+
+# Default sqlalchemy.url from DATABASE_URL when not explicitly configured (e.g. CLI/CI).
+if not config.get_main_option("sqlalchemy.url"):
+    _env_url = os.getenv("DATABASE_URL")
+    if _env_url:
+        config.set_main_option("sqlalchemy.url", _env_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

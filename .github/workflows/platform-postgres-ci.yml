@@ -58,12 +58,14 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Verify PostgreSQL 16 upgrade -> downgrade -> upgrade
         run: |
+          export PYTHONPATH=.
           python -m alembic -c backend_api/alembic.ini upgrade head
           python -m alembic -c backend_api/alembic.ini downgrade d9e0f1a2b3c4
           python -m alembic -c backend_api/alembic.ini upgrade head
       - name: Run Phase 1-5 & platform regression tests
         run: |
           python -m pytest -v -p no:cacheprovider \
+            tests/test_release_blockers.py \
             tests/test_studio_phase5.py \
             tests/test_runtime_phase3.py \
             tests/test_runtime_phase2.py \
