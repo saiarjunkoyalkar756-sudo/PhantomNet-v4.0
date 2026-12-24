@@ -2753,3 +2753,211 @@ async def supersede_knowledge_route(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase AB: Resilience & Recovery Planning (Simulation-Only)
+# ---------------------------------------------------------------------------
+
+
+class RecoveryPlanCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=256)
+    scenario_key: str = Field(default="custom", max_length=64)
+    objective: str = Field(default="", max_length=1000)
+    priority: str = Field(default="medium", max_length=32)
+    dependencies: list[str] | None = None
+    steps: list[str] | None = None
+    verification_criteria: list[str] | None = None
+
+
+class RecoveryVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verification_evidence: list[str] = Field(default_factory=list)
+    lessons_learned: str = Field(default="", max_length=1000)
+
+
+@router.get("/recovery/plans")
+async def list_recovery_plans_route(
+    limit: int = Query(default=100, ge=1, le=250),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.recovery_service import SYNTHETIC_FAILURE_SCENARIOS, list_recovery_plans
+
+    tid = _tenant_uuid(current_user)
+    items = await list_recovery_plans(db, tenant_id=tid, limit=limit)
+    return success_response(
+        data={
+            "items": items,
+            "scenarios": SYNTHETIC_FAILURE_SCENARIOS,
+            "is_simulated": True,
+            "enforcement_executed": False,
+        }
+    )
+
+
+@router.post("/recovery/plans", status_code=status.HTTP_201_CREATED)
+async def create_recovery_plan_route(
+    body: RecoveryPlanCreateRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.recovery_service import RecoveryPlanError, create_recovery_plan
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await create_recovery_plan(
+            db,
+            tenant_id=tid,
+            title=body.title,
+            scenario_key=body.scenario_key,
+            objective=body.objective,
+            priority=body.priority,
+            dependencies=body.dependencies,
+            steps=body.steps,
+            verification_criteria=body.verification_criteria,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except RecoveryPlanError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/recovery/plans/{plan_id}/approve")
+async def approve_recovery_plan_route(
+    plan_id: str,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.recovery_service import RecoveryPlanError, approve_recovery_plan
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await approve_recovery_plan(
+            db,
+            tenant_id=tid,
+            plan_id=plan_id,
+            reviewer=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RecoveryPlanError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/recovery/plans/{plan_id}/verify")
+async def verify_recovery_plan_route(
+    plan_id: str,
+    body: RecoveryVerifyRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.recovery_service import RecoveryPlanError, simulate_and_verify_recovery
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await simulate_and_verify_recovery(
+            db,
+            tenant_id=tid,
+            plan_id=plan_id,
+            verification_evidence=body.verification_evidence,
+            lessons_learned=body.lessons_learned,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RecoveryPlanError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase AC: Distributed Runtime & Autonomous Delegation Dispatch
+# ---------------------------------------------------------------------------
+
+
+class DispatchBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parent_task_id: UUID
+    from_role: str = Field(..., min_length=1, max_length=64)
+    assignments: list[dict[str, Any]] = Field(..., min_length=1, max_length=25)
+
+
+@router.get("/runtime/dispatch/overview")
+async def runtime_dispatch_overview_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.autonomous_dispatch import get_runtime_dispatch_overview
+
+    tid = _tenant_uuid(current_user)
+    data = await get_runtime_dispatch_overview(db, tenant_id=tid)
+    return success_response(data=data)
+
+
+@router.post("/runtime/dispatch/batch", status_code=status.HTTP_201_CREATED)
+async def dispatch_batch_route(
+    body: DispatchBatchRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.autonomous_dispatch import dispatch_delegation_batch
+    from backend_api.runtime.multi_agent import (
+        DelegationBudgetError,
+        DelegationCycleError,
+        DelegationForbiddenError,
+        MultiAgentError,
+    )
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await dispatch_delegation_batch(
+            db,
+            tenant_id=tid,
+            parent_task_id=body.parent_task_id,
+            from_role=body.from_role,
+            assignments=body.assignments,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DelegationForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (DelegationCycleError, DelegationBudgetError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (MultiAgentError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/runtime/dispatch/{parent_task_id}/aggregate")
+async def aggregate_dispatch_route(
+    parent_task_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.autonomous_dispatch import aggregate_parent_results
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await aggregate_parent_results(
+            db,
+            tenant_id=tid,
+            parent_task_id=parent_task_id,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
