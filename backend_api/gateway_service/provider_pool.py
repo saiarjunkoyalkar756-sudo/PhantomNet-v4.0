@@ -16,6 +16,7 @@ from backend_api.gateway_service.llm_client import (
     LlmProviderClient,
     scrub_sensitive_text,
 )
+from backend_api.runtime.observability import runtime_metrics
 
 CircuitState = Literal["closed", "open", "half_open"]
 
@@ -225,6 +226,8 @@ class ProviderFailoverPool:
             last_result = res
             if res.ok:
                 self._record_success(profile.name)
+                used_fallback = idx > 0 or fallback_reason is not None
+                runtime_metrics.inc_provider_call(res.provider or profile.provider, "fallback" if used_fallback else "ok")
                 attempts.append(
                     ProviderAttempt(
                         profile=profile.name,
@@ -245,6 +248,7 @@ class ProviderFailoverPool:
                 )
 
             safe_msg = scrub_sensitive_text(res.error_message or "")[:240] or None
+            runtime_metrics.inc_provider_call(res.provider or profile.provider, "error")
             is_retryable = res.error_code in RETRYABLE_ERROR_CODES
             attempts.append(
                 ProviderAttempt(

@@ -1846,3 +1846,92 @@ async def get_providers_status(
         },
     ]
     return success_response(data={"active_provider": active_provider or None, "items": items})
+
+
+# ---------------------------------------------------------------------------
+# Phase I4: Observability, Trace Timeline & Execution Budgets
+# ---------------------------------------------------------------------------
+
+
+@router.get("/metrics/runtime")
+async def get_runtime_metrics(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    from backend_api.runtime.observability import runtime_metrics
+
+    return success_response(data=runtime_metrics.snapshot())
+
+
+@router.get("/tasks/{task_id}/timeline")
+async def get_task_trace_timeline(
+    task_id: UUID,
+    trace_id: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=200, ge=1, le=500),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    tid = _tenant_uuid(current_user)
+    task = (
+        await db.execute(
+            select(TaskSessionRow).where(
+                TaskSessionRow.tenant_id == tid,
+                TaskSessionRow.id == task_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found for tenant.")
+
+    rows = (
+        await db.execute(
+            select(ExecutionEventRow)
+            .where(
+                ExecutionEventRow.tenant_id == tid,
+                ExecutionEventRow.task_id == task_id,
+            )
+            .order_by(ExecutionEventRow.created_at.asc())
+            .limit(limit)
+        )
+    ).scalars().all()
+
+    items = [_serialize_event(r) for r in rows]
+    if trace_id:
+        items = [ev for ev in items if (ev.get("payload") or {}).get("trace_id") == trace_id]
+
+    cp = dict(task.checkpoint or {})
+    return success_response(
+        data={
+            "task_id": str(task.id),
+            "trace_id": cp.get("trace_id"),
+            "budget_status": cp.get("budget_status"),
+            "items": items,
+        }
+    )
+
+
+@router.get("/budgets/summary")
+async def get_budget_summary(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import func as _sql_func
+    from backend_api.runtime.observability import ExecutionBudget
+    from backend_api.shared.database import ProviderUsageRow
+
+    tid = _tenant_uuid(current_user)
+    budget = ExecutionBudget.from_env()
+    tenant_tokens = (
+        await db.execute(
+            select(
+                _sql_func.coalesce(
+                    _sql_func.sum(ProviderUsageRow.input_tokens + ProviderUsageRow.output_tokens), 0
+                )
+            ).where(ProviderUsageRow.tenant_id == tid)
+        )
+    ).scalar_one()
+    return success_response(
+        data={
+            "tenant_tokens_used": int(tenant_tokens),
+            "limits": budget.to_dict(),
+        }
+    )

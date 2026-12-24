@@ -68,7 +68,7 @@ class PlatformManager:
             "status": task.status,
             **state_snapshot,
         }
-        for preserved_key in ("agent_snapshot", "dag", "owner_lease"):
+        for preserved_key in ("agent_snapshot", "dag", "owner_lease", "trace_id", "budget_status"):
             if existing_cp.get(preserved_key) is not None and preserved_key not in next_checkpoint:
                 next_checkpoint[preserved_key] = existing_cp[preserved_key]
         task.checkpoint = next_checkpoint

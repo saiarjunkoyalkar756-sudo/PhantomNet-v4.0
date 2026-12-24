@@ -32,6 +32,13 @@ class ExecutionEventRepository:
         task_id: UUID | str | None = None,
         payload: dict[str, Any] | None = None,
     ) -> ExecutionEventRow:
+        from backend_api.runtime.observability import get_trace_id, scrub_trace_payload
+
+        enriched_payload = scrub_trace_payload(dict(payload or {}))
+        active_trace = get_trace_id()
+        if active_trace and "trace_id" not in enriched_payload:
+            enriched_payload["trace_id"] = active_trace
+
         row = ExecutionEventRow(
             tenant_id=UUID(str(tenant_id)),
             session_id=UUID(str(session_id)) if session_id is not None else None,
@@ -40,7 +47,7 @@ class ExecutionEventRepository:
             actor=actor,
             action=action,
             message=message,
-            payload=dict(payload or {}),
+            payload=enriched_payload,
         )
         session.add(row)
         await session.flush()

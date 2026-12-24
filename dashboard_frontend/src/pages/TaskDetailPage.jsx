@@ -193,6 +193,29 @@ const TaskDetailPage = () => {
         </div>
       )}
 
+      {task?.checkpoint && (task.checkpoint.trace_id || task.checkpoint.budget_status) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-surface)] px-4 py-2 text-xs">
+          {task.checkpoint.trace_id && (
+            <span className="font-mono text-[var(--soc-muted)]">
+              Trace: <span className="text-[var(--soc-text)]">{task.checkpoint.trace_id}</span>
+            </span>
+          )}
+          {task.checkpoint.budget_status && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-medium ${
+                task.checkpoint.budget_status.status === 'exhausted'
+                  ? 'border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] text-[var(--soc-sev-critical)]'
+                  : 'border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] text-[var(--soc-text)]'
+              }`}
+            >
+              {task.checkpoint.budget_status.status === 'exhausted'
+                ? `Budget exhausted: ${task.checkpoint.budget_status.reason || 'limit reached'}`
+                : `Budget OK · ${task.checkpoint.budget_status.task_tokens ?? 0} task tokens · ${task.checkpoint.budget_status.elapsed_sec ?? 0}s`}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--soc-line)] pb-2">
         {TABS.map((name) => (
           <button

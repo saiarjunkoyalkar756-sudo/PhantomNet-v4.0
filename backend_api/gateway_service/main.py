@@ -310,6 +310,32 @@ BAD_USER_AGENTS = [
 
 
 @app.middleware("http")
+async def correlation_id_middleware(request: Request, call_next):
+    from backend_api.runtime.observability import ensure_trace_id, reset_trace_id, set_trace_id
+
+    incoming = request.headers.get("x-trace-id") or request.headers.get("x-correlation-id")
+    trace_id = ensure_trace_id(incoming)
+    token = set_trace_id(trace_id)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_trace_id(token)
+    response.headers["X-Trace-ID"] = trace_id
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics():
+    from fastapi.responses import PlainTextResponse
+    from backend_api.runtime.observability import runtime_metrics
+
+    return PlainTextResponse(
+        content=runtime_metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
+@app.middleware("http")
 async def blacklist_middleware(request: Request, call_next):
     if request.url.path in ("/health", "/ready", "/metrics"):
         return await call_next(request)

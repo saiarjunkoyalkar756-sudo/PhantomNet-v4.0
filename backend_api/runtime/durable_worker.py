@@ -94,6 +94,10 @@ async def claim_next_task(
             return None
 
         lease_token = uuid4().hex
+        from backend_api.runtime.observability import ensure_trace_id, runtime_metrics
+
+        trace_id = ensure_trace_id(cp.get("trace_id"))
+        cp["trace_id"] = trace_id
         cp["owner_lease"] = {
             "worker_id": worker_id,
             "lease_token": lease_token,
@@ -105,6 +109,7 @@ async def claim_next_task(
         task.status = "planning"
         task.updated_at = now
         await session.flush()
+        runtime_metrics.inc_lease_event("claimed")
 
         await repo.append_event(
             session,
@@ -114,7 +119,7 @@ async def claim_next_task(
             actor=worker_id,
             action="task.claimed",
             message=f"Worker '{worker_id}' claimed task with {lease_ttl_sec}s lease.",
-            payload={"worker_id": worker_id, "lease_expires_at": _iso(expires)},
+            payload={"worker_id": worker_id, "lease_expires_at": _iso(expires), "trace_id": trace_id},
         )
         claimed_tenant, claimed_task = task.tenant_id, task.id
         await session.commit()

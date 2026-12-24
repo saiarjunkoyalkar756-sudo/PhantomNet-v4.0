@@ -10,6 +10,7 @@ execution, no live network enforcement, and no arbitrary code evaluation.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -19,6 +20,15 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend_api.runtime.manager import PlatformManager
+from backend_api.runtime.observability import (
+    BudgetExhaustedError,
+    ExecutionBudget,
+    enforce_execution_budget,
+    ensure_trace_id,
+    reset_trace_id,
+    runtime_metrics,
+    set_trace_id,
+)
 from backend_api.shared.database import TaskSessionRow
 from backend_api.shared.execution_event_repository import ExecutionEventRepository
 
@@ -277,14 +287,45 @@ class DagWorkflowExecutor:
         self._handler = node_handler or default_safe_node_handler
         self._max_concurrency = max(1, int(max_concurrency))
 
-    async def execute_task(self, *, tenant_id: UUID, task_id: UUID) -> TaskSessionRow:
+    async def execute_task(
+        self,
+        *,
+        tenant_id: UUID,
+        task_id: UUID,
+        budget: ExecutionBudget | None = None,
+    ) -> TaskSessionRow:
         """Run or resume a task whose checkpoint contains a `'dag'` snapshot."""
+        started_monotonic = time.monotonic()
+        return await self._execute_task_inner(
+            tenant_id=tenant_id,
+            task_id=task_id,
+            budget=budget,
+            started_monotonic=started_monotonic,
+        )
+
+    async def _execute_task_inner(
+        self,
+        *,
+        tenant_id: UUID,
+        task_id: UUID,
+        budget: ExecutionBudget | None,
+        started_monotonic: float,
+    ) -> TaskSessionRow:
+        trace_token = None
         async with self._session_factory() as session:
             task = await self._manager.get_task(session, tenant_id=tenant_id, task_id=task_id)
             cp = dict(task.checkpoint or {})
             dag = dict(cp.get("dag") or {})
             if not dag:
                 raise WorkflowValidationError("Task does not contain a persisted DAG snapshot in checkpoint['dag'].")
+
+            trace_id = ensure_trace_id(cp.get("trace_id"))
+            trace_token = set_trace_id(trace_id)
+            if cp.get("trace_id") != trace_id:
+                cp["trace_id"] = trace_id
+                task.checkpoint = cp
+
+            effective_budget = budget or ExecutionBudget.from_dict(cp.get("budget"))
 
             if task.status in {"pending", "created"}:
                 task = await self._manager.transition_task(
@@ -295,6 +336,8 @@ class DagWorkflowExecutor:
                     session, tenant_id=tenant_id, task_id=task_id, next_status="running", reason="DAG workflow started."
                 )
             if task.status in {"paused", "cancelled", "completed", "failed"}:
+                if trace_token is not None:
+                    reset_trace_id(trace_token)
                 return task
 
             await self._events.append_event(
@@ -305,9 +348,33 @@ class DagWorkflowExecutor:
                 actor="dag-executor",
                 action="workflow.started",
                 message=f"Starting DAG workflow with {len(dag.get('nodes', []))} node(s) across {len(dag.get('layers', []))} layer(s).",
-                payload={"failure_policy": dag.get("failure_policy", "fail_fast")},
+                payload={"failure_policy": dag.get("failure_policy", "fail_fast"), "trace_id": trace_id},
             )
             await session.commit()
+
+        try:
+            return await self._execute_layers(
+                tenant_id=tenant_id,
+                task_id=task_id,
+                dag=dag,
+                effective_budget=effective_budget,
+                started_monotonic=started_monotonic,
+                trace_id=trace_id,
+            )
+        finally:
+            if trace_token is not None:
+                reset_trace_id(trace_token)
+
+    async def _execute_layers(
+        self,
+        *,
+        tenant_id: UUID,
+        task_id: UUID,
+        dag: dict[str, Any],
+        effective_budget: ExecutionBudget,
+        started_monotonic: float,
+        trace_id: str,
+    ) -> TaskSessionRow:
 
         nodes_by_key = {n["node_key"]: n for n in dag.get("nodes", [])}
         edges = list(dag.get("edges", []))
@@ -338,7 +405,42 @@ class DagWorkflowExecutor:
                 if task.status in {"paused", "cancelled", "completed", "failed"}:
                     return task
 
+                try:
+                    budget_status = await enforce_execution_budget(
+                        session,
+                        tenant_id=tenant_id,
+                        task=task,
+                        budget=effective_budget,
+                        elapsed_sec=time.monotonic() - started_monotonic,
+                        is_workflow=True,
+                    )
+                except BudgetExhaustedError as exc:
+                    cp = dict(task.checkpoint or {})
+                    cp["budget_status"] = {"status": "exhausted", "reason": exc.reason, "message": str(exc)}
+                    task.checkpoint = cp
+                    task.summary = f"Budget exhausted ({exc.reason}): {exc}"
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason=task.summary
+                    )
+                    await self._events.append_event(
+                        session,
+                        tenant_id=tenant_id,
+                        task_id=task_id,
+                        session_id=task.agent_session_id,
+                        actor="dag-executor",
+                        action="workflow.budget_exhausted",
+                        level="error",
+                        message=task.summary,
+                        payload={"reason": exc.reason, "trace_id": trace_id},
+                    )
+                    await session.commit()
+                    runtime_metrics.observe_dag_execution("budget_exhausted", time.monotonic() - started_monotonic)
+                    runtime_metrics.inc_task("budget_exhausted")
+                    return task
+
                 cp = dict(task.checkpoint or {})
+                cp["budget_status"] = budget_status
+                task.checkpoint = cp
                 dag_state = dict(cp.get("dag") or {})
                 node_states = {k: dict(v) for k, v in (dag_state.get("node_states") or {}).items()}
 
@@ -493,6 +595,8 @@ class DagWorkflowExecutor:
                     message=task.summary,
                     payload={"completed": completed_n, "failed": failed_n, "skipped": skipped_n},
                 )
+                runtime_metrics.observe_dag_execution("failed", time.monotonic() - started_monotonic)
+                runtime_metrics.inc_task("failed")
             else:
                 task.progress = 100
                 task.summary = f"DAG workflow completed: {completed_n} node(s) succeeded."
@@ -509,5 +613,7 @@ class DagWorkflowExecutor:
                     message=task.summary,
                     payload={"completed": completed_n, "failed": 0, "skipped": skipped_n},
                 )
+                runtime_metrics.observe_dag_execution("completed", time.monotonic() - started_monotonic)
+                runtime_metrics.inc_task("completed")
             await session.commit()
             return task
