@@ -1,0 +1,353 @@
+"""Tenant-scoped API routes for synthetic Traffic Intelligence (Phase C).
+
+Every endpoint enforces authentication, RBAC, strict tenant isolation, and
+`is_synthetic = True`. Live network traffic is never collected or accepted.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend_api.core.response import success_response
+from backend_api.iam_service.auth_methods import get_current_user
+from backend_api.iam_service.policy import require_capability
+from backend_api.shared.database import TaskSessionRow, User, get_db
+from backend_api.traffic_intel.fixtures import generate_synthetic_dataset
+from backend_api.traffic_intel.models import (
+    RULE_VERSION,
+    SeedScenarioRequest,
+    SyntheticIngestRequest,
+    TrafficAnalysisTaskRequest,
+)
+from backend_api.traffic_intel.store import (
+    compute_tenant_intelligence,
+    create_traffic_analysis_task,
+    get_event_by_id,
+    ingest_synthetic_events,
+    list_filtered_events,
+    reset_synthetic_events,
+)
+
+router = APIRouter(prefix="/api/platform/traffic-intelligence", tags=["Traffic Intelligence (Synthetic)"])
+
+
+def _tenant_uuid(user: User) -> UUID:
+    return UUID(str(user.tenant_id))
+
+
+@router.get("/overview")
+async def get_traffic_overview(
+    window_seconds: int = Query(default=300, ge=60, le=3600),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Overview metrics computed from persisted synthetic traffic events."""
+    events, correlations, classifications, evidence = await compute_tenant_intelligence(
+        db, tenant_id=_tenant_uuid(current_user), window_seconds=window_seconds
+    )
+    dist = dict(Counter(c.label for c in classifications))
+    protocols = dict(Counter(e.protocol_label for e in events))
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "data_source": "synthetic_fixtures_only",
+            "rule_version": RULE_VERSION,
+            "total_events": len(events),
+            "normalized_events": len(events),
+            "correlated_groups": len(correlations),
+            "evidence_records": len(evidence),
+            "classification_distribution": dist,
+            "protocol_distribution": protocols,
+            "processing_status": "ready" if events else "empty",
+            "recent_events": [e.model_dump(mode="json") for e in events[:8]],
+        }
+    )
+
+
+@router.post("/ingest", status_code=status.HTTP_201_CREATED)
+async def ingest_events(
+    body: SyntheticIngestRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Validate, normalize, and persist a batch of synthetic traffic events."""
+    try:
+        items = await ingest_synthetic_events(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            raw_events=body.events,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "ingested_count": len(items),
+            "items": [e.model_dump(mode="json") for e in items],
+        }
+    )
+
+
+@router.post("/seed", status_code=status.HTTP_201_CREATED)
+async def seed_synthetic_scenario(
+    body: SeedScenarioRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Seed deterministic offline synthetic scenarios for this tenant."""
+    fixtures = generate_synthetic_dataset(body.scenario)
+    items = await ingest_synthetic_events(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        raw_events=fixtures,
+        actor=str(getattr(current_user, "username", "operator")),
+    )
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "scenario": body.scenario,
+            "seeded_count": len(items),
+        }
+    )
+
+
+@router.post("/reset")
+async def reset_demo_data(
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove only this tenant's synthetic traffic events (immutable audit logs remain)."""
+    removed = await reset_synthetic_events(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        actor=str(getattr(current_user, "username", "operator")),
+    )
+    return success_response(data={"is_synthetic": True, "removed_count": removed})
+
+
+@router.get("/events")
+async def list_events(
+    q: str = Query(default="", max_length=128),
+    category: str | None = Query(default=None, max_length=64),
+    protocol: str | None = Query(default=None, max_length=32),
+    source_id: str | None = Query(default=None, max_length=128),
+    destination_id: str | None = Query(default=None, max_length=128),
+    scenario: str | None = Query(default=None, max_length=64),
+    start_time: str | None = Query(default=None, max_length=64),
+    end_time: str | None = Query(default=None, max_length=64),
+    sort_dir: Literal["asc", "desc"] = Query(default="desc"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    items, total = await list_filtered_events(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        q=q,
+        category=category,
+        protocol=protocol,
+        source_id=source_id,
+        destination_id=destination_id,
+        scenario=scenario,
+        start_time=start_time,
+        end_time=end_time,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+    )
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "items": [e.model_dump(mode="json") for e in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+@router.get("/events/{event_id}")
+async def get_event_detail(
+    event_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    ev = await get_event_by_id(db, tenant_id=_tenant_uuid(current_user), event_id=event_id)
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Synthetic traffic event not found.")
+    return success_response(data=ev.model_dump(mode="json"))
+
+
+@router.get("/correlations")
+async def list_correlations(
+    window_seconds: int = Query(default=300, ge=60, le=3600),
+    group_by: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    _, correlations, _, _ = await compute_tenant_intelligence(
+        db, tenant_id=_tenant_uuid(current_user), window_seconds=window_seconds
+    )
+    if group_by:
+        correlations = [c for c in correlations if c.group_by == group_by]
+    total = len(correlations)
+    page = correlations[offset : offset + limit]
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "items": [c.model_dump(mode="json") for c in page],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+@router.get("/classifications")
+async def list_classifications(
+    window_seconds: int = Query(default=300, ge=60, le=3600),
+    label: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    _, _, classifications, _ = await compute_tenant_intelligence(
+        db, tenant_id=_tenant_uuid(current_user), window_seconds=window_seconds
+    )
+    if label:
+        classifications = [c for c in classifications if c.label == label]
+    total = len(classifications)
+    page = classifications[offset : offset + limit]
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "rule_version": RULE_VERSION,
+            "items": [c.model_dump(mode="json") for c in page],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+@router.get("/classifications/{classification_id}")
+async def get_classification_detail(
+    classification_id: str,
+    window_seconds: int = Query(default=300, ge=60, le=3600),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    events, correlations, classifications, evidence = await compute_tenant_intelligence(
+        db, tenant_id=_tenant_uuid(current_user), window_seconds=window_seconds
+    )
+    item = next((c for c in classifications if c.classification_id == classification_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Synthetic classification not found.")
+    ev_by_id = {e.event_id: e.model_dump(mode="json") for e in events}
+    supporting = [ev_by_id[eid] for eid in item.supporting_event_ids if eid in ev_by_id]
+    linked_evidence = [evi.model_dump(mode="json") for evi in evidence if evi.classification_id == item.classification_id]
+    linked_cor = next((g.model_dump(mode="json") for g in correlations if g.correlation_id == item.correlation_id), None)
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "classification": item.model_dump(mode="json"),
+            "supporting_events": supporting,
+            "evidence": linked_evidence,
+            "correlation": linked_cor,
+        }
+    )
+
+
+@router.get("/evidence")
+async def list_evidence(
+    classification_id: str | None = Query(default=None, max_length=128),
+    correlation_id: str | None = Query(default=None, max_length=128),
+    window_seconds: int = Query(default=300, ge=60, le=3600),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    _, _, _, evidence = await compute_tenant_intelligence(
+        db, tenant_id=_tenant_uuid(current_user), window_seconds=window_seconds
+    )
+    if classification_id:
+        evidence = [e for e in evidence if e.classification_id == classification_id]
+    if correlation_id:
+        evidence = [e for e in evidence if e.correlation_id == correlation_id]
+    total = len(evidence)
+    page = evidence[offset : offset + limit]
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "items": [e.model_dump(mode="json") for e in page],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+@router.post("/analyze", status_code=status.HTTP_201_CREATED)
+async def create_analysis(
+    body: TrafficAnalysisTaskRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create a tenant-scoped agent analysis task for a deterministic synthetic finding."""
+    try:
+        result = await create_traffic_analysis_task(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            actor=str(getattr(current_user, "username", "operator")),
+            classification_id=body.classification_id,
+            correlation_id=body.correlation_id,
+            custom_title=body.title,
+            agent_id=body.agent_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data=result)
+
+
+@router.get("/analyze/{task_id}")
+async def get_analysis_status(
+    task_id: UUID,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve status and deterministic/AI separation metadata for a traffic analysis task."""
+    tid = _tenant_uuid(current_user)
+    row = (
+        await db.execute(
+            select(TaskSessionRow).where(
+                TaskSessionRow.id == task_id,
+                TaskSessionRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Traffic analysis task not found.")
+    return success_response(
+        data={
+            "task_id": str(row.id),
+            "status": row.status,
+            "progress": row.progress,
+            "title": row.title,
+            "summary": row.summary,
+            "is_synthetic": True,
+            "checkpoint": dict(row.checkpoint or {}),
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+    )

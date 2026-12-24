@@ -1012,9 +1012,17 @@ async def block_alert_source_ip(
 
 
 from backend_api.gateway_service.enterprise_routes import router as enterprise_router
+from backend_api.gateway_service.defence_routes import router as defence_router
+from backend_api.gateway_service.evidence_routes import router as evidence_router
+from backend_api.gateway_service.governance_routes import router as governance_router
 from backend_api.gateway_service.platform_routes import router as platform_router
 from backend_api.gateway_service.studio_routes import router as studio_router
+from backend_api.gateway_service.traffic_intel_routes import router as traffic_intel_router
 
 app.include_router(enterprise_router)
 app.include_router(platform_router)
 app.include_router(studio_router)
+app.include_router(traffic_intel_router)
+app.include_router(evidence_router)
+app.include_router(governance_router)
+app.include_router(defence_router)
