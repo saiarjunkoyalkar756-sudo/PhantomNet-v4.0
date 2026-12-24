@@ -189,17 +189,44 @@ async def gateway_startup(app: FastAPI):
     # startup background tasks
     asyncio.create_task(monitor_health())
     logger.info("Health monitoring started in background.")
-    
+
     await manager.start_consumer()
     logger.info("WebSocket event consumer started.")
-    
+
     # Broadcast logs from queue
     asyncio.create_task(broadcast_logs_from_queue(log_queue))
     logger.info("Log broadcasting started.")
 
+    # Optional Redis-backed shared runtime metrics state (never logs REDIS_URL)
+    try:
+        from backend_api.runtime.observability import runtime_metrics
+        from backend_api.runtime.shared_state import SharedRuntimeState
+
+        redis_url = os.getenv("REDIS_URL", "").strip()
+        if redis_url:
+            import redis as _redis
+
+            client = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            shared = SharedRuntimeState(redis_client=client)
+            runtime_metrics.attach_shared_state(shared)
+            logger.info("SharedRuntimeState attached to RuntimeMetrics (mode=%s).", runtime_metrics.state_mode())
+        else:
+            runtime_metrics.attach_shared_state(None)
+            logger.info("RuntimeMetrics operating in process_local_fallback mode (REDIS_URL unset).")
+    except Exception:
+        from backend_api.runtime.observability import runtime_metrics
+
+        runtime_metrics.attach_shared_state(None)
+        logger.warning("RuntimeMetrics fell back to process_local_fallback mode.")
+
 async def gateway_shutdown(app: FastAPI):
     logger.info("Gateway service is cleaning up resources...")
-    # Add any specific cleanup here if needed
+    try:
+        from backend_api.runtime.observability import runtime_metrics
+
+        runtime_metrics.attach_shared_state(None)
+    except Exception:
+        pass
 
 # The Phase 7 self-hosted reference supplies all declared dependencies. /ready fails
 # closed whenever one is unavailable; /health remains diagnostic and secret-safe.
