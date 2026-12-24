@@ -2026,3 +2026,92 @@ async def cleanup_memory_route(
         )
         await db.commit()
     return success_response(data=result)
+
+
+# ---------------------------------------------------------------------------
+# Phase K: Governed Simulation Scenarios (Simulation-Only)
+# ---------------------------------------------------------------------------
+
+
+class ScenarioRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_key: str = Field(default="repeated_connection_burst", min_length=1, max_length=128)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class ScenarioReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["approve", "reject", "cancel"]
+    comment: str = Field(default="", max_length=1000)
+
+
+@router.get("/governance/scenarios")
+async def list_scenarios_route(
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.scenario_service import BUILTIN_SCENARIOS, list_scenarios
+
+    tid = _tenant_uuid(current_user)
+    items = await list_scenarios(db, tenant_id=tid, limit=limit)
+    catalog = [
+        {"scenario_key": k, "title": v["title"], "category": v["category"], "is_synthetic": True}
+        for k, v in BUILTIN_SCENARIOS.items()
+    ]
+    return success_response(data={"items": items, "catalog": catalog})
+
+
+@router.post("/governance/scenarios/run", status_code=status.HTTP_201_CREATED)
+async def run_scenario_route(
+    body: ScenarioRunRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.scenario_service import run_scenario_proposal
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await run_scenario_proposal(
+            db,
+            tenant_id=tid,
+            scenario_key=body.scenario_key,
+            actor=str(getattr(current_user, "username", "operator")),
+            idempotency_key=body.idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/governance/scenarios/{scenario_id}/review")
+async def review_scenario_route(
+    scenario_id: str,
+    body: ScenarioReviewRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.scenario_service import advance_scenario_after_review
+    from backend_api.governance.store import DecisionConflictError, SelfApprovalForbiddenError
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await advance_scenario_after_review(
+            db,
+            tenant_id=tid,
+            scenario_id=scenario_id,
+            action=body.action,
+            reviewer=str(getattr(current_user, "username", "operator")),
+            comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SelfApprovalForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except DecisionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)

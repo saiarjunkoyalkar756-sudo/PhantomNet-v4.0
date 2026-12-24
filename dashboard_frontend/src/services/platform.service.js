@@ -176,3 +176,9 @@ export const investigateFindingApi = (findingId) =>
 export const fetchResponseProvidersApi = () => api.get('/platform/defence/response/providers');
 export const fetchResponseSimulationsApi = (params) => api.get('/platform/defence/response/simulations', { params });
 export const simulateResponseApi = (payload) => api.post('/platform/defence/response/simulate', payload);
+
+// Phase K: Governed Simulation Scenarios
+export const fetchGovernanceScenariosApi = (params = {}) => api.get('/platform/governance/scenarios', { params });
+export const runGovernanceScenarioApi = (payload) => api.post('/platform/governance/scenarios/run', payload);
+export const reviewGovernanceScenarioApi = (scenarioId, payload) =>
+  api.post(`/platform/governance/scenarios/${scenarioId}/review`, payload);
