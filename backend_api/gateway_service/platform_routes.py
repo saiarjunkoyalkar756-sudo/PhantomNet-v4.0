@@ -2997,3 +2997,66 @@ async def run_intelligence_cycle_route(
     )
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase AN: Continuous Synthetic Defence Evaluation Laboratory
+# ---------------------------------------------------------------------------
+
+
+class EvaluationLabRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_ids: list[str] | None = None
+
+
+@router.get("/governance/evaluation-lab/scenarios")
+async def list_eval_lab_scenarios_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    from backend_api.governance.evaluation_lab import BUILTIN_LAB_SCENARIOS, SCENARIO_LIBRARY_VERSION
+
+    return success_response(
+        data={
+            "library_version": SCENARIO_LIBRARY_VERSION,
+            "count": len(BUILTIN_LAB_SCENARIOS),
+            "items": [s.to_dict() for s in BUILTIN_LAB_SCENARIOS],
+            "is_synthetic": True,
+            "enforcement_enabled": False,
+        }
+    )
+
+
+@router.post("/governance/evaluation-lab/run", status_code=status.HTTP_201_CREATED)
+async def run_eval_lab_route(
+    body: EvaluationLabRunRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.evaluation_lab import run_and_persist_lab_evaluation
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await run_and_persist_lab_evaluation(
+            db,
+            tenant_id=tid,
+            actor=str(getattr(current_user, "username", "operator")),
+            scenario_ids=body.scenario_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/governance/evaluation-lab/runs")
+async def list_eval_lab_runs_route(
+    limit: int = Query(default=25, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.evaluation_lab import list_lab_runs
+
+    tid = _tenant_uuid(current_user)
+    items = await list_lab_runs(db, tenant_id=tid, limit=limit)
+    return success_response(data={"items": items, "count": len(items)})

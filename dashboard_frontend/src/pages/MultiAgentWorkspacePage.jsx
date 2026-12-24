@@ -14,6 +14,7 @@ import {
   fetchMultiAgentMessagesApi,
   fetchMultiAgentRolesApi,
   registerMultiAgentRoleApi,
+  runIntelligenceCycleApi,
 } from '../services/platform.service';
 
 const unwrapItems = (res) => {
@@ -39,6 +40,8 @@ export default function MultiAgentWorkspacePage() {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [cancellingId, setCancellingId] = useState('');
+  const [runningCycle, setRunningCycle] = useState(false);
+  const [lastCycle, setLastCycle] = useState(null);
 
   const [roleForm, setRoleForm] = useState({
     role_key: '',
@@ -95,6 +98,26 @@ export default function MultiAgentWorkspacePage() {
     }
   };
 
+  const handleRunCycle = async () => {
+    if (runningCycle) return;
+    setRunningCycle(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await runIntelligenceCycleApi({ query: 'synthetic' });
+      const data = res?.data?.data ?? res?.data ?? {};
+      setLastCycle(data);
+      setFeedback(
+        `Intelligence cycle ${data.investigation_id || ''} halted at ${data.status || 'awaiting_approval'} (QA: ${data.qa_gate?.verdict || 'n/a'}, dispatched: ${data.dispatched_count ?? 0}, handoffs: ${data.handoff_count ?? 0}).`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Intelligence cycle execution failed.');
+    } finally {
+      setRunningCycle(false);
+    }
+  };
+
   const handleCancelTree = async (rootTaskId) => {
     setCancellingId(rootTaskId);
     setError('');
@@ -126,15 +149,26 @@ export default function MultiAgentWorkspacePage() {
             Governed agent role registry, bounded parent-child delegations, budgets, trace IDs, and structured agent messages.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadAll}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-3 py-1.5 text-xs font-medium text-[var(--soc-text)] hover:bg-[var(--pn-subtle-fill-hover)] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleRunCycle}
+            disabled={runningCycle}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--soc-teal)] px-3 py-1.5 text-xs font-medium text-slate-950 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${runningCycle ? 'animate-spin' : ''}`} />
+            {runningCycle ? 'Running Cycle...' : 'Run Intelligence Cycle'}
+          </button>
+          <button
+            type="button"
+            onClick={loadAll}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-3 py-1.5 text-xs font-medium text-[var(--soc-text)] hover:bg-[var(--pn-subtle-fill-hover)] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -160,6 +194,14 @@ export default function MultiAgentWorkspacePage() {
       {feedback && (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
           {feedback}
+        </div>
+      )}
+      {lastCycle && (
+        <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-card)] px-4 py-3 text-xs text-[var(--soc-muted)]">
+          <span className="font-semibold text-[var(--soc-text)]">Last Cycle:</span>{' '}
+          <span className="font-mono">{lastCycle.investigation_id}</span> · QA:{' '}
+          <span className="font-medium text-amber-300">{lastCycle.qa_gate?.verdict || 'n/a'}</span> · Status:{' '}
+          {lastCycle.status} · Dispatched: {lastCycle.dispatched_count ?? 0} · Handoffs: {lastCycle.handoff_count ?? 0} · Enforcement: disabled
         </div>
       )}
 
