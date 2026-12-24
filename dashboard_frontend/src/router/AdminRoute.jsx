@@ -13,8 +13,7 @@ const AdminRoute = ({ children }) => {
   }
   
   if (role !== 'admin') {
-      // You can show an "Access Denied" toast message here
-      return <Navigate to="/dashboard" state={{ from: location }} replace />;
+      return <Navigate to="/overview" state={{ from: location }} replace />;
   }
 
   return children;

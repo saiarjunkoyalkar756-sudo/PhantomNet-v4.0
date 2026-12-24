@@ -91,17 +91,88 @@ export const updateAgentApi = (agentId, payload) => api.patch(`/platform/agents/
 export const archiveAgentApi = (agentId) => api.delete(`/platform/agents/${agentId}`);
 export const duplicateAgentApi = (agentId) => api.post(`/platform/agents/${agentId}/duplicate`);
 export const fetchAgentVersionsApi = (agentId) => api.get(`/platform/agents/${agentId}/versions`);
+export const fetchAgentUsageApi = (agentId) => api.get(`/platform/agents/${agentId}/usage`);
 export const restoreAgentVersionApi = (agentId, versionId) =>
   api.post(`/platform/agents/${agentId}/restore/${versionId}`);
 export const fetchTemplatesApi = (category) =>
   api.get('/platform/templates', { params: category ? { category } : undefined });
 export const createTemplateApi = (payload) => api.post('/platform/templates', payload);
-export const fetchConversationsApi = (agentId) =>
-  api.get('/platform/conversations', { params: agentId ? { agent_id: agentId } : undefined });
+export const fetchConversationsApi = (params) =>
+  api.get('/platform/conversations', { params: typeof params === 'string' ? { agent_id: params } : params });
 export const createConversationApi = (payload) => api.post('/platform/conversations', payload);
-export const fetchMessagesApi = (conversationId) =>
-  api.get(`/platform/conversations/${conversationId}/messages`);
-export const postMessageApi = (conversationId, content) =>
-  api.post(`/platform/conversations/${conversationId}/messages`, { content });
-export const testAgentPlaygroundApi = (agentId, prompt) =>
-  api.post('/platform/playground/test', { agent_id: agentId, prompt });
+export const updateConversationApi = (conversationId, payload) =>
+  api.patch(`/platform/conversations/${conversationId}`, payload);
+export const fetchMessagesApi = (conversationId, params) =>
+  api.get(`/platform/conversations/${conversationId}/messages`, { params });
+export const postMessageApi = (conversationId, content, options = {}) =>
+  api.post(
+    `/platform/conversations/${conversationId}/messages`,
+    {
+      content,
+      client_message_id: options.clientMessageId || undefined,
+      generate_reply: Boolean(options.generateReply),
+    },
+    options.signal ? { signal: options.signal } : undefined
+  );
+export const retryMessageApi = (conversationId, messageId, options = {}) =>
+  api.post(
+    `/platform/conversations/${conversationId}/messages/${messageId}/retry`,
+    undefined,
+    options.signal ? { signal: options.signal } : undefined
+  );
+export const testAgentPlaygroundApi = (agentId, prompt, options = {}) =>
+  api.post(
+    '/platform/playground/test',
+    { agent_id: agentId, prompt },
+    options.signal ? { signal: options.signal } : undefined
+  );
+
+// Phase C: Traffic Intelligence (Synthetic Data Only)
+export const fetchTrafficOverviewApi = (windowSeconds = 300) =>
+  api.get('/platform/traffic-intelligence/overview', { params: { window_seconds: windowSeconds } });
+export const seedTrafficScenarioApi = (scenario = 'all') =>
+  api.post('/platform/traffic-intelligence/seed', { scenario });
+export const resetTrafficDemoApi = () =>
+  api.post('/platform/traffic-intelligence/reset');
+export const fetchTrafficEventsApi = (params) =>
+  api.get('/platform/traffic-intelligence/events', { params });
+export const fetchTrafficCorrelationsApi = (params) =>
+  api.get('/platform/traffic-intelligence/correlations', { params });
+export const fetchTrafficClassificationsApi = (params) =>
+  api.get('/platform/traffic-intelligence/classifications', { params });
+export const fetchTrafficEvidenceApi = (params) =>
+  api.get('/platform/traffic-intelligence/evidence', { params });
+export const createTrafficAnalysisApi = (payload) =>
+  api.post('/platform/traffic-intelligence/analyze', payload);
+
+// Phase D: Unified Evidence Explorer
+export const fetchEvidenceOverviewApi = () => api.get('/platform/evidence/overview');
+export const searchEvidenceApi = (params) => api.get('/platform/evidence/search', { params });
+export const fetchEvidenceTimelineApi = (params) => api.get('/platform/evidence/timeline', { params });
+export const fetchEvidenceGraphApi = (params) => api.get('/platform/evidence/graph', { params });
+export const fetchEvidenceDetailApi = (evidenceId) =>
+  api.get(`/platform/evidence/${encodeURIComponent(evidenceId)}`);
+
+// Phase E: Decision Governance & Simulated Outcomes
+export const fetchGovernanceOverviewApi = () => api.get('/platform/decisions/overview');
+export const fetchDecisionsApi = (params) => api.get('/platform/decisions', { params });
+export const fetchDecisionSimulationsApi = (params) => api.get('/platform/decisions/simulations', { params });
+export const createDecisionApi = (payload) => api.post('/platform/decisions', payload);
+export const evaluateDecisionApi = (id) => api.post(`/platform/decisions/${id}/evaluate`);
+export const approveDecisionApi = (id, payload) => api.post(`/platform/decisions/${id}/approve`, payload);
+export const rejectDecisionApi = (id, payload) => api.post(`/platform/decisions/${id}/reject`, payload);
+export const clarifyDecisionApi = (id, payload) => api.post(`/platform/decisions/${id}/clarify`, payload);
+export const simulateDecisionApi = (id) => api.post(`/platform/decisions/${id}/simulate`);
+
+// Phase H: Defence Readiness (Telemetry, Detection & Simulated Response Providers)
+export const fetchDefenceOverviewApi = () => api.get('/platform/defence/overview');
+export const fetchTelemetryProvidersApi = () => api.get('/platform/defence/telemetry/providers');
+export const fetchTelemetryEventsApi = (params) => api.get('/platform/defence/telemetry/events', { params });
+export const ingestTelemetryApi = (events) => api.post('/platform/defence/telemetry/ingest', { events });
+export const evaluateDetectionsApi = () => api.post('/platform/defence/detection/evaluate');
+export const fetchDetectionFindingsApi = (params) => api.get('/platform/defence/detection/findings', { params });
+export const investigateFindingApi = (findingId) =>
+  api.post(`/platform/defence/detection/findings/${encodeURIComponent(findingId)}/investigate`);
+export const fetchResponseProvidersApi = () => api.get('/platform/defence/response/providers');
+export const fetchResponseSimulationsApi = (params) => api.get('/platform/defence/response/simulations', { params });
+export const simulateResponseApi = (payload) => api.post('/platform/defence/response/simulate', payload);

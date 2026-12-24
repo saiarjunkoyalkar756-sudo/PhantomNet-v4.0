@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import useAuthStore from '@/store/authStore';
 import api from '@/services/api';
 import { setMfaPendingCredentials } from '@/services/mfaChallenge';
+import { resolvePostLoginPath } from '@/utils/authRedirect';
 
 const loginSchema = z.object({
   email: z.string().email({ message: 'Enter a valid email address.' }),
@@ -20,6 +21,7 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [apiError, setApiError] = useState(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const login = useAuthStore((state) => state.login);
   const enterDemoMode = useAuthStore((state) => state.enterDemoMode);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
@@ -36,11 +38,11 @@ const LoginPage = () => {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       });
       login(response);
-      navigate(response.user?.role === 'admin' ? '/admin/dashboard' : '/dashboard');
+      navigate(resolvePostLoginPath(location.state), { replace: true });
     } catch (err) {
       if (err.code === '2FA_REQUIRED' || err.message === '2FA required') {
         setMfaPendingCredentials({ username: data.email, password: data.password });
-        navigate('/mfa-challenge');
+        navigate('/mfa-challenge', { state: location.state });
         return;
       }
       setApiError(err.message || 'Authentication credentials were refused.');

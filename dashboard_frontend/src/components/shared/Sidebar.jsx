@@ -24,6 +24,8 @@ const primarySections = [
     items: [
       { icon: Bot, label: 'Agent Management', to: '/agent-management' },
       { icon: Workflow, label: 'Workflow Builder', to: '/workflows' },
+      { icon: Radar, label: 'Traffic Intelligence', to: '/traffic-intelligence' },
+      { icon: FileCheck2, label: 'Evidence Explorer', to: '/evidence' },
       { icon: GitBranch, label: 'Exploration Graph', to: '/exploration-graph' },
       { icon: Brain, label: 'Knowledge & Memory', to: '/memory' },
     ],
@@ -32,6 +34,8 @@ const primarySections = [
     label: 'Review & Platform',
     items: [
       { icon: FileSearch, label: 'Findings', to: '/findings' },
+      { icon: ShieldCheck, label: 'Decisions', to: '/decisions' },
+      { icon: Shield, label: 'Defence Readiness', to: '/defence-readiness' },
       { icon: CheckCircle2, label: 'Approvals', to: '/approvals' },
       { icon: Cpu, label: 'Model Providers', to: '/providers' },
       { icon: Wrench, label: 'Tools', to: '/tools' },

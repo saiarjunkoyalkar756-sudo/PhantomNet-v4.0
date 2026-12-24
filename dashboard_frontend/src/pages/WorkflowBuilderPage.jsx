@@ -26,6 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import usePlatformStore from '@/store/platformStore';
+import useAuthStore from '@/store/authStore';
+import { validateWorkflowDag } from '@/utils/workflowValidation';
 import { DemoNotice, PageTitle, StatusBadge } from '@/components/platform/PlatformBadges';
 
 const KIND_ICONS = {
@@ -124,8 +126,11 @@ const FlowFitSync = ({ drawerOpen }) => {
 };
 
 const WorkflowBuilderPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { workflowNodes: initialNodes, workflowEdges: initialEdges, persistWorkflowGraph } = usePlatformStore();
   const [saveLabel, setSaveLabel] = useState('Save Graph');
+  const [dirty, setDirty] = useState(false);
+  const [validationErrors, setValidationErrors] = useState([]);
 
   const styledInitialEdges = useMemo(
     () =>
@@ -150,7 +155,14 @@ const WorkflowBuilderPage = () => {
   const [statusFilter, setStatusFilter] = useState('all');
 
   const onConnect = useCallback(
-    (connection) =>
+    (connection) => {
+      const check = validateWorkflowDag(nodes, [...edges, connection]);
+      if (!check.valid) {
+        setValidationErrors(check.errors);
+        return;
+      }
+      setValidationErrors([]);
+      setDirty(true);
       setEdges((eds) =>
         addEdge(
           {
@@ -162,8 +174,9 @@ const WorkflowBuilderPage = () => {
           },
           eds
         )
-      ),
-    [setEdges]
+      );
+    },
+    [nodes, edges, setEdges]
   );
 
   const toggleCollapse = useCallback(
@@ -221,14 +234,40 @@ const WorkflowBuilderPage = () => {
       },
     ]);
     setSelectedNodeId(id);
+    setDirty(true);
+    setValidationErrors([]);
   };
 
   const handleReset = () => {
+    if (dirty && !window.confirm('Discard unsaved workflow changes?')) return;
     setNodes(initialNodes);
     setEdges(styledInitialEdges);
     setSearch('');
     setStatusFilter('all');
     setSelectedNodeId(null);
+    setDirty(false);
+    setValidationErrors([]);
+  };
+
+  const handleSave = async () => {
+    const check = validateWorkflowDag(nodes, edges);
+    if (!check.valid) {
+      setValidationErrors(check.errors);
+      setSaveLabel('Invalid DAG');
+      window.setTimeout(() => setSaveLabel('Save Graph'), 2000);
+      return;
+    }
+    setValidationErrors([]);
+    setSaveLabel('Saving...');
+    const res = await persistWorkflowGraph(nodes, edges);
+    if (res?.ok) {
+      setDirty(false);
+      setSaveLabel('Saved');
+    } else {
+      setValidationErrors([res?.error || 'Workflow save failed. Changes are still unsaved.']);
+      setSaveLabel('Error');
+    }
+    window.setTimeout(() => setSaveLabel('Save Graph'), 1800);
   };
 
   return (
@@ -242,17 +281,8 @@ const WorkflowBuilderPage = () => {
             <button type="button" onClick={handleReset} className="pn-btn-secondary">
               <RotateCcw size={13} /> Reset
             </button>
-            <button
-              type="button"
-              onClick={async () => {
-                setSaveLabel('Saving...');
-                const res = await persistWorkflowGraph(nodes, edges);
-                setSaveLabel(res.ok ? 'Saved' : 'Error');
-                window.setTimeout(() => setSaveLabel('Save Graph'), 1600);
-              }}
-              className="pn-btn-secondary"
-            >
-              <Save size={13} /> {saveLabel}
+            <button type="button" onClick={handleSave} className="pn-btn-secondary">
+              <Save size={13} /> {saveLabel}{dirty ? ' *' : ''}
             </button>
             <button type="button" onClick={handleAddNode} className="pn-btn-primary">
               <Plus size={14} /> Add Step
@@ -261,7 +291,19 @@ const WorkflowBuilderPage = () => {
         }
       />
 
-      <DemoNotice message="This workflow graph uses React Flow with local sample nodes. Drag nodes, connect handles, zoom/pan, search, collapse cards, or click any node to inspect details." />
+      {demoMode ? (
+        <DemoNotice message="This workflow graph uses React Flow with local sample nodes. Drag nodes, connect handles, zoom/pan, search, collapse cards, or click any node to inspect details." />
+      ) : (
+        <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-4 py-2 text-xs text-[var(--soc-muted)]">
+          Saved workflow definitions are validated DAG layouts persisted in PostgreSQL. To execute a goal with checkpoints and live events, start a task from <span className="font-medium text-[var(--soc-text)]">New Task</span>.
+          {dirty && <span className="ml-2 font-medium text-[var(--soc-amber)]">· Unsaved changes</span>}
+        </div>
+      )}
+      {validationErrors.length > 0 && (
+        <div role="alert" className="rounded-lg border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] px-4 py-2.5 text-xs text-[var(--soc-sev-critical)]">
+          {validationErrors.join(' ')}
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative max-w-xs flex-1">

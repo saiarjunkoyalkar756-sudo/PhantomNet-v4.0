@@ -210,26 +210,62 @@ const TaskDetailPage = () => {
         ))}
       </div>
 
-      {tab === 'Overview' && task && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-          <div className="soc-card p-4">
-            <p className="text-[11px] text-[var(--soc-faint)]">Status</p>
-            <div className="mt-2"><StatusBadge status={task.status} /></div>
+      {tab === 'Overview' && task && (() => {
+        const planEv = events.find(
+          (e) =>
+            e.action === 'planner.plan_created' &&
+            e.payload?.plan_source &&
+            e.payload.plan_source !== 'reconcile'
+        );
+        const planSource = planEv?.payload?.plan_source || null;
+        const snap = task.checkpoint?.agent_snapshot || null;
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+              <div className="soc-card p-4">
+                <p className="text-[11px] text-[var(--soc-faint)]">Status</p>
+                <div className="mt-2"><StatusBadge status={task.status} /></div>
+              </div>
+              <div className="soc-card p-4">
+                <p className="text-[11px] text-[var(--soc-faint)]">Progress</p>
+                <p className="soc-tabular mt-1.5 text-xl font-semibold text-[var(--soc-text)]">{task.progress ?? 0}%</p>
+              </div>
+              <div className="soc-card p-4">
+                <p className="text-[11px] text-[var(--soc-faint)]">Priority</p>
+                <p className="mt-1.5 text-sm font-medium capitalize text-[var(--soc-text)]">{task.priority}</p>
+              </div>
+              <div className="soc-card p-4">
+                <p className="text-[11px] text-[var(--soc-faint)]">Event Stream</p>
+                <p className="mt-1.5 text-sm font-medium capitalize text-[var(--soc-teal)]">{demoMode ? 'demo' : sseStatus}</p>
+              </div>
+            </div>
+            {(planSource || snap) && (
+              <div className="soc-card flex flex-wrap items-center gap-4 p-4 text-xs">
+                {planSource && (
+                  <div>
+                    <span className="text-[var(--soc-faint)]">Plan source: </span>
+                    <span className="font-medium text-[var(--soc-text)]">
+                      {planSource === 'llm'
+                        ? `LLM (${planEv?.payload?.provider || 'configured'})`
+                        : planSource === 'deterministic_fallback'
+                          ? 'Deterministic fallback planner'
+                          : planSource}
+                    </span>
+                  </div>
+                )}
+                {snap && (
+                  <div>
+                    <span className="text-[var(--soc-faint)]">Pinned agent: </span>
+                    <span className="font-medium text-[var(--soc-text)]">
+                      {snap.name || snap.agent_id} (v{snap.version_number ?? '?'})
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <div className="soc-card p-4">
-            <p className="text-[11px] text-[var(--soc-faint)]">Progress</p>
-            <p className="soc-tabular mt-1.5 text-xl font-semibold text-[var(--soc-text)]">{task.progress ?? 0}%</p>
-          </div>
-          <div className="soc-card p-4">
-            <p className="text-[11px] text-[var(--soc-faint)]">Priority</p>
-            <p className="mt-1.5 text-sm font-medium capitalize text-[var(--soc-text)]">{task.priority}</p>
-          </div>
-          <div className="soc-card p-4">
-            <p className="text-[11px] text-[var(--soc-faint)]">Event Stream</p>
-            <p className="mt-1.5 text-sm font-medium capitalize text-[var(--soc-teal)]">{demoMode ? 'demo' : sseStatus}</p>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {tab === 'Execution Steps' && (
         <div className="soc-card divide-y divide-[var(--soc-line)]">

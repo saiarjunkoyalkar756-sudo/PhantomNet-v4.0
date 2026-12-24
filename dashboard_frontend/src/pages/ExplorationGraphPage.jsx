@@ -23,6 +23,7 @@ const ExplorationGraphPage = () => {
   const { knowledgeGraph } = usePlatformStore();
 
   const [graphView, setGraphView] = useState('context'); // 'context' | 'execution'
+  const [displayMode, setDisplayMode] = useState('graph'); // 'graph' | 'list'
   const [liveData, setLiveData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -356,7 +357,25 @@ const ExplorationGraphPage = () => {
             className="pn-input pn-input-search"
           />
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mr-2 inline-flex rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] p-0.5" role="tablist" aria-label="View mode">
+            {['graph', 'list'].map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={displayMode === mode}
+                onClick={() => setDisplayMode(mode)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition ${
+                  displayMode === mode
+                    ? 'bg-[var(--pn-active-bg)] text-[var(--pn-active-text)]'
+                    : 'text-[var(--soc-muted)] hover:text-[var(--soc-text)]'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
           {availableTypes.map((t) => (
             <button
               key={t}
@@ -375,7 +394,52 @@ const ExplorationGraphPage = () => {
         </div>
       </div>
 
+      {filteredData.nodes.length > 250 && displayMode === 'graph' && (
+        <div className="rounded-lg border border-[var(--soc-sev-medium-border)] bg-[var(--soc-sev-medium-bg)] px-4 py-2 text-xs text-[var(--soc-sev-medium)]">
+          Large graph ({filteredData.nodes.length} nodes). Filter by type/search or switch to <strong>List</strong> view for faster accessible browsing.
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {displayMode === 'list' ? (
+          <div className={`soc-card overflow-x-auto ${selectedNode ? 'lg:col-span-9' : 'lg:col-span-12'}`}>
+            {loading ? (
+              <div className="p-8 text-center text-xs text-[var(--soc-faint)]">Loading graph nodes...</div>
+            ) : filteredData.nodes.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[var(--soc-faint)]">
+                No nodes in this graph scope yet. Run an autonomous task to populate Context &amp; Execution graphs.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[var(--soc-line)] text-[10px] uppercase tracking-wider text-[var(--soc-faint)]">
+                  <tr>
+                    <th className="px-4 py-2.5">Label</th>
+                    <th className="px-4 py-2.5">Type</th>
+                    <th className="px-4 py-2.5">Connections</th>
+                    <th className="px-4 py-2.5">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--soc-line)]">
+                  {filteredData.nodes.map((n) => {
+                    const connCount = activeGraph.links.filter((l) => l.source === n.id || l.target === n.id).length;
+                    return (
+                      <tr
+                        key={n.id}
+                        className="cursor-pointer hover:bg-[var(--pn-subtle-fill)]"
+                        onClick={() => setSelectedNode(n)}
+                      >
+                        <td className="px-4 py-2.5 font-medium text-[var(--soc-text)]">{n.label}</td>
+                        <td className="px-4 py-2.5 capitalize text-[var(--soc-muted)]">{n.type}</td>
+                        <td className="soc-tabular px-4 py-2.5 text-[var(--soc-muted)]">{connCount}</td>
+                        <td className="max-w-xs truncate px-4 py-2.5 text-[var(--soc-faint)]">{n.description}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
         <div ref={containerRef} className={`soc-card relative h-[560px] overflow-hidden ${selectedNode ? 'lg:col-span-9' : 'lg:col-span-12'}`}>
           {loading ? (
             <div className="flex h-full items-center justify-center text-xs text-[var(--soc-faint)]">Loading graph...</div>
@@ -394,6 +458,7 @@ const ExplorationGraphPage = () => {
             <span>Scroll to zoom, drag to explore</span>
           </div>
         </div>
+        )}
 
         {selectedNode && (
           <aside className="soc-card flex flex-col p-4 lg:col-span-3">

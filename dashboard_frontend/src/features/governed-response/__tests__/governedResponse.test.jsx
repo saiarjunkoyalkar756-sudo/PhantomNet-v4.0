@@ -23,6 +23,12 @@ vi.mock('@/services/governedResponse.service', () => ({
   triggerAutoResponseKillSwitch: vi.fn().mockResolvedValue({ mode: 'off', kill_switch_active: true }),
 }));
 
+vi.mock('@/services/enterprise.service', () => ({
+  fetchSoarPlaybooks: vi.fn().mockResolvedValue({ playbooks: [] }),
+  fetchSoarExecutions: vi.fn().mockResolvedValue({ executions: [] }),
+  executeSoarPlaybook: vi.fn().mockResolvedValue({}),
+}));
+
 describe('LifecycleStepper', () => {
   it('renders "unknown" when optional lifecycle fields are absent', () => {
     render(<LifecycleStepper request={{ request_id: 'req-1' }} />);

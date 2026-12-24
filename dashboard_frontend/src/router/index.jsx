@@ -13,6 +13,10 @@ const TaskDetailPage = lazy(() => import('../pages/TaskDetailPage'));
 const AgentManagementPage = lazy(() => import('../pages/AgentManagementPage'));
 const WorkflowBuilderPage = lazy(() => import('../pages/WorkflowBuilderPage'));
 const ExplorationGraphPage = lazy(() => import('../pages/ExplorationGraphPage'));
+const TrafficIntelligencePage = lazy(() => import('../pages/TrafficIntelligencePage'));
+const EvidenceExplorerPage = lazy(() => import('../pages/EvidenceExplorerPage'));
+const DecisionsPage = lazy(() => import('../pages/DecisionsPage'));
+const DefenceReadinessPage = lazy(() => import('../pages/DefenceReadinessPage'));
 const KnowledgeMemoryPage = lazy(() => import('../pages/KnowledgeMemoryPage'));
 const FindingsPage = lazy(() => import('../pages/FindingsPage'));
 const ApprovalsPage = lazy(() => import('../pages/ApprovalsPage'));
@@ -77,6 +81,10 @@ const router = createBrowserRouter([
       { path: 'agent-management', element: <AgentManagementPage /> },
       { path: 'workflows', element: <WorkflowBuilderPage /> },
       { path: 'exploration-graph', element: <ExplorationGraphPage /> },
+      { path: 'traffic-intelligence', element: <TrafficIntelligencePage /> },
+      { path: 'evidence', element: <EvidenceExplorerPage /> },
+      { path: 'decisions', element: <DecisionsPage /> },
+      { path: 'defence-readiness', element: <DefenceReadinessPage /> },
       { path: 'memory', element: <KnowledgeMemoryPage /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'approvals', element: <ApprovalsPage /> },

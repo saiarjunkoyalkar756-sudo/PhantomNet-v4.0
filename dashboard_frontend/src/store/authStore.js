@@ -86,8 +86,10 @@ const useAuthStore = create((set, get) => ({
       demoMode: false,
       loading: false,
     });
-    // Redirect to login page
-    window.location.href = '/login';
+    // Redirect to login page (guard against redirect loops on /login)
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      window.location.href = '/login';
+    }
   },
 
   hydrate: async () => {

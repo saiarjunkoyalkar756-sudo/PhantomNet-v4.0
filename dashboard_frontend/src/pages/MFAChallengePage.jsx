@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { AnimatePresence, motion } from 'framer-motion';import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';import { useNavigate, useLocation } from 'react-router-dom';
 import { LoaderCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,7 @@ import {
   clearMfaPendingCredentials,
   getMfaPendingCredentials,
 } from '@/services/mfaChallenge';
+import { resolvePostLoginPath } from '@/utils/authRedirect';
 
 const MotionDiv = motion.div;
 
@@ -39,6 +40,7 @@ const mfaSchema = z.object({
 const MFAChallengePage = () => {
   const [apiError, setApiError] = useState(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const login = useAuthStore((state) => state.login);
 
   useEffect(() => () => clearMfaPendingCredentials(), []);
@@ -86,12 +88,7 @@ const MFAChallengePage = () => {
 
       clearMfaPendingCredentials();
       login(response);
-
-      if (response.user?.role === 'admin') {
-        navigate('/admin/dashboard');
-      } else {
-        navigate('/dashboard');
-      }
+      navigate(resolvePostLoginPath(location.state), { replace: true });
     } catch (err) {
       setApiError(err.response?.data?.detail || 'Invalid code. Please try again.');
     }
