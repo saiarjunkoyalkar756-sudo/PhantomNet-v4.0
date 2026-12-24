@@ -14,5 +14,7 @@
 | Governance & Integration Contracts (Phase V/AA) | Implemented & Tested | `enforcement_enabled=false` | No live cyber connectors enabled |
 | Resilience & Recovery Planning (Phase AB) | Implemented & Tested | Simulation-only | `/recovery` UI, self-approval blocked, verification evidence required |
 | Autonomous Delegation Dispatch (Phase AC) | Implemented & Tested | `at_least_once_idempotent` | `/workers` UI, batch enqueue, parent aggregation, lease overview |
+| Optional Redis Shared Runtime State (Phase AH) | Implemented & Tested | Redis optional / local fallback | Namespaced metrics & circuit breaker state with TTLs |
+| Disposable PG16 Backup & Restore Drill (Phase AH) | Implemented & Tested | Local disposable | `scripts/backup_restore_verify.sh` (`pg_dump` / `pg_restore`) |
 | Neural Vector / Embedding Semantic Search | Not Implemented | Planned optional adapter | Baseline is honest hybrid keyword/tag/recency/confidence |
 | Live Cyber Monitoring / Blocking / Firewall Ops | Out of Scope | Disabled | Strictly synthetic & simulation-only |
