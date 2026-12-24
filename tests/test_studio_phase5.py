@@ -32,8 +32,9 @@ def test_alembic_head_is_phase5_migration():
     cfg = Config(str(REPO_ROOT / "backend_api" / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "backend_api" / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_current_head() == "c3d4e5f6a7b9"
     assert script.get_revision("c3d4e5f6a7b9").down_revision == "b2c3d4e5f6a8"
+    assert script.get_current_head() == "d4e5f6a7b8c0"
+    assert script.get_revision("d4e5f6a7b8c0").down_revision == "c3d4e5f6a7b9"
 
 
 @pytest.mark.asyncio

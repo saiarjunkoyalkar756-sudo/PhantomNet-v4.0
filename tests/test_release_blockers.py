@@ -284,3 +284,194 @@ async def test_phase3_agent_snapshot_runtime_integration_versioning_and_isolatio
         assert archived_task.status_code == 409
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_blacklist_middleware_skips_health_endpoints_and_enforces_protected_routes():
+    """Verify /health, /ready, and /metrics bypass DB blacklist queries, while other routes enforce them."""
+    import ast
+    from pathlib import Path
+    from fastapi.responses import JSONResponse
+
+    main_path = Path(__file__).resolve().parent.parent / "backend_api" / "gateway_service" / "main.py"
+    source = main_path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    mw_node = next(
+        n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "blacklist_middleware"
+    )
+    mw_node.decorator_list = []
+
+    class _FailIfCalledSession:
+        def __call__(self):
+            raise AssertionError("blacklist_middleware must not query DB for health/ready/metrics endpoints")
+
+    class _BlockedSession:
+        def query(self, _model):
+            return self
+
+        def filter(self, _expr):
+            return self
+
+        def first(self):
+            return object()
+
+        def close(self):
+            pass
+
+    class _DummyModel:
+        ip_address = "ip"
+
+    class _DummyLogger:
+        def warning(self, *_a, **_kw):
+            pass
+
+    app_ns: dict = {
+        "Request": object,
+        "BAD_USER_AGENTS": ["sqlmap"],
+        "JSONResponse": JSONResponse,
+        "SessionLocal": _FailIfCalledSession(),
+        "BlacklistedIP": _DummyModel,
+        "logger": _DummyLogger(),
+    }
+    exec(compile(ast.Module(body=[mw_node], type_ignores=[]), str(main_path), "exec"), app_ns)
+    middleware = app_ns["blacklist_middleware"]
+
+    async def call_next(_req):
+        return JSONResponse(status_code=200, content={"ok": True})
+
+    for path in ("/health", "/ready", "/metrics"):
+        req = SimpleNamespace(
+            url=SimpleNamespace(path=path),
+            client=SimpleNamespace(host="127.0.0.1"),
+            headers={"user-agent": "kube-probe/1.0"},
+        )
+        resp = await middleware(req, call_next)
+        assert resp.status_code == 200
+
+    # Protected route still enforces IP blacklist check
+    app_ns["SessionLocal"] = lambda: _BlockedSession()
+    protected_req = SimpleNamespace(
+        url=SimpleNamespace(path="/api/platform/agents"),
+        client=SimpleNamespace(host="203.0.113.10"),
+        headers={"user-agent": "Mozilla/5.0"},
+    )
+    blocked = await middleware(protected_req, call_next)
+    assert blocked.status_code == 403
+
+
+def test_runtime_posture_recognizes_postgres_graph_backend():
+    from backend_api.shared.runtime_posture import assess_runtime_posture
+
+    pg_ready = assess_runtime_posture(
+        safe_mode=False,
+        environment={
+            "ENVIRONMENT": "development",
+            "PHANTOMNET_GRAPH_BACKEND": "postgres",
+            "DATABASE_URL": "postgresql+asyncpg://user:pass@postgres:5432/db",
+        },
+    )
+    assert pg_ready["controls"]["graph_backend"]["status"] == "ready"
+    assert pg_ready["controls"]["graph_backend"]["backend"] == "postgres"
+    assert "graph_backend" not in pg_ready["blocking_controls"]
+
+    pg_missing_url = assess_runtime_posture(
+        safe_mode=False,
+        environment={
+            "ENVIRONMENT": "development",
+            "PHANTOMNET_GRAPH_BACKEND": "postgres",
+            "DATABASE_URL": "",
+        },
+    )
+    assert pg_missing_url["controls"]["graph_backend"]["status"] == "not_ready"
+    assert pg_missing_url["controls"]["graph_backend"]["reason"] == "missing_database_url"
+
+    unsupported = assess_runtime_posture(
+        safe_mode=False,
+        environment={"ENVIRONMENT": "development", "PHANTOMNET_GRAPH_BACKEND": "invalid_store"},
+    )
+    assert unsupported["controls"]["graph_backend"]["status"] == "not_ready"
+    assert unsupported["controls"]["graph_backend"]["reason"] == "unsupported_graph_backend"
+
+
+@pytest.mark.asyncio
+async def test_first_admin_bootstrap_security_and_normal_registration(tmp_path, monkeypatch):
+    from backend_api.iam_service.api import DEFAULT_TENANT_ID, router as iam_router
+    from backend_api.shared.database import User
+
+    db_path = tmp_path / "bootstrap_admin.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", echo=False)
+    event.listen(engine.sync_engine, "connect", _enable_sqlite_fk)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        session.add(Tenant(id=DEFAULT_TENANT_ID, name="default"))
+        await session.commit()
+
+    app = FastAPI()
+    app.include_router(iam_router)
+
+    async def override_get_db():
+        async with factory() as session:
+            try:
+                yield session
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Disabled when PHANTOMNET_BOOTSTRAP_TOKEN is unset
+        monkeypatch.delenv("PHANTOMNET_BOOTSTRAP_TOKEN", raising=False)
+        r_disabled = await client.post(
+            "/api/auth/bootstrap-admin",
+            json={"username": "firstadmin", "password": "StrongPassword!123"},
+        )
+        assert r_disabled.status_code == 403
+        assert r_disabled.json()["error"]["code"] == "BOOTSTRAP_DISABLED"
+
+        # 2. Normal registration always assigns role='user'
+        r_user = await client.post(
+            "/api/auth/register",
+            json={"username": "ordinary_user", "password": "StrongPassword!123"},
+        )
+        assert r_user.status_code == 200
+        assert r_user.json()["data"]["user"]["role"] == "user"
+
+        # 3. Wrong bootstrap token rejected without creating admin
+        monkeypatch.setenv("PHANTOMNET_BOOTSTRAP_TOKEN", "BootstrapSecret_Alpha_2026!")
+        r_bad = await client.post(
+            "/api/auth/bootstrap-admin",
+            headers={"X-Bootstrap-Token": "wrong-token-value"},
+            json={"username": "attacker", "password": "StrongPassword!123"},
+        )
+        assert r_bad.status_code == 403
+        assert r_bad.json()["error"]["code"] == "INVALID_BOOTSTRAP_TOKEN"
+
+        # 4. Valid bootstrap token creates the first admin
+        r_ok = await client.post(
+            "/api/auth/bootstrap-admin",
+            headers={"X-Bootstrap-Token": "BootstrapSecret_Alpha_2026!"},
+            json={"username": "firstadmin", "password": "StrongPassword!123"},
+        )
+        assert r_ok.status_code == 201
+        assert r_ok.json()["data"]["user"]["role"] == "admin"
+        assert "BootstrapSecret_Alpha_2026!" not in r_ok.text
+
+        # 5. Repeated bootstrap attempt fails once an admin exists
+        r_repeat = await client.post(
+            "/api/auth/bootstrap-admin",
+            headers={"X-Bootstrap-Token": "BootstrapSecret_Alpha_2026!"},
+            json={"username": "secondadmin", "password": "StrongPassword!123"},
+        )
+        assert r_repeat.status_code == 409
+        assert r_repeat.json()["error"]["code"] == "ADMIN_ALREADY_EXISTS"
+
+        async with factory() as session:
+            roles = (await session.execute(select(User.username, User.role))).all()
+            assert dict(roles) == {"ordinary_user": "user", "firstadmin": "admin"}
+
+    await engine.dispose()

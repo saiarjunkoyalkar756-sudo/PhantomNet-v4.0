@@ -1,4 +1,5 @@
 # backend_api/iam_service/api.py
+import hmac
 import os
 import uuid
 import secrets
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, text
 
 from backend_api.shared.database import (
     get_db, 
@@ -110,6 +111,87 @@ async def register_user(
         "token_type": "bearer",
         "user": {"username": new_user.username, "role": new_user.role}
     })
+
+
+@router.post("/bootstrap-admin", status_code=status.HTTP_201_CREATED)
+async def bootstrap_first_admin(
+    user_data: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+    x_bootstrap_token: Optional[str] = Header(None, alias="X-Bootstrap-Token"),
+):
+    """One-time operator bootstrap to create the initial administrator account.
+
+    Fail-closed requirements:
+    - PHANTOMNET_BOOTSTRAP_TOKEN must be explicitly configured (min 16 chars).
+    - X-Bootstrap-Token header must match via constant-time comparison.
+    - Succeeds only when zero users with role='admin' exist.
+    - Never logs or returns bootstrap credentials or password hashes.
+    """
+    if request:
+        await limit_auth_endpoint(request, 5, 60, "bootstrap_admin")
+
+    configured_token = (os.getenv("PHANTOMNET_BOOTSTRAP_TOKEN") or "").strip()
+    if len(configured_token) < 16:
+        return error_response(
+            code="BOOTSTRAP_DISABLED",
+            message="First-admin bootstrap is disabled. Set PHANTOMNET_BOOTSTRAP_TOKEN (16+ chars) to enable.",
+            status_code=403,
+        )
+
+    provided_token = (x_bootstrap_token or "").strip()
+    if not provided_token or not hmac.compare_digest(configured_token, provided_token):
+        pn_logger.warning("Rejected unauthorized first-admin bootstrap attempt.")
+        return error_response(
+            code="INVALID_BOOTSTRAP_TOKEN",
+            message="Invalid bootstrap token.",
+            status_code=403,
+        )
+
+    # Serialize concurrent bootstrap attempts inside the transaction on PostgreSQL.
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is not None and bind.dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(874219031)"))
+
+    existing_admin = (
+        await db.execute(select(User.id).where(User.role == "admin").limit(1))
+    ).scalar_one_or_none()
+    if existing_admin is not None:
+        return error_response(
+            code="ADMIN_ALREADY_EXISTS",
+            message="An administrator account already exists. Bootstrap can only run once.",
+            status_code=409,
+        )
+
+    existing_user = await get_user(db, username=user_data.username)
+    if existing_user:
+        return error_response(
+            code="ALREADY_EXISTS",
+            message="Username already registered.",
+            status_code=409,
+        )
+
+    admin_user = User(
+        username=user_data.username,
+        hashed_password=get_password_hash(user_data.password),
+        role="admin",
+        tenant_id=DEFAULT_TENANT_ID,
+    )
+    db.add(admin_user)
+    await db.commit()
+    await db.refresh(admin_user)
+
+    pn_logger.info(f"Initial administrator '{admin_user.username}' bootstrapped.")
+    return success_response(
+        data={
+            "user": {
+                "username": admin_user.username,
+                "role": admin_user.role,
+                "tenant_id": str(admin_user.tenant_id),
+            },
+            "note": "Initial administrator created. Remove PHANTOMNET_BOOTSTRAP_TOKEN from your environment and restart.",
+        }
+    )
 
 @router.post("/token")
 async def login_for_access_token(

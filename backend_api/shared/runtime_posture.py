@@ -191,14 +191,17 @@ def assess_runtime_posture(
         )
 
     graph_backend = values.get("PHANTOMNET_GRAPH_BACKEND", "memory").strip().lower()
-    if graph_backend not in {"memory", "neo4j"}:
+    if graph_backend not in {"postgres", "memory", "neo4j"}:
         controls["graph_backend"] = _control("not_ready", "unsupported_graph_backend")
     elif graph_backend == "neo4j" and not values.get("NEO4J_PASSWORD"):
         controls["graph_backend"] = _control("not_ready", "missing_neo4j_password", backend=graph_backend)
+    elif graph_backend == "postgres" and not values.get("DATABASE_URL"):
+        controls["graph_backend"] = _control("not_ready", "missing_database_url", backend=graph_backend)
     else:
+        is_durable = graph_backend in {"postgres", "neo4j"}
         controls["graph_backend"] = _control(
-            "ready" if graph_backend == "neo4j" else "degraded",
-            "durable_backend_configured" if graph_backend == "neo4j" else "ephemeral_memory_backend",
+            "ready" if is_durable else "degraded",
+            "durable_backend_configured" if is_durable else "ephemeral_memory_backend",
             backend=graph_backend,
         )
 

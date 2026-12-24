@@ -149,7 +149,7 @@ Base = declarative_base()
 
 class Tenant(Base):
     __tablename__ = "tenants"
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, unique=True, nullable=False)
+    id = Column(UUIDString(), primary_key=True, default=uuid.uuid4, unique=True, nullable=False)
     name = Column(String, unique=True, index=True, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc))
     is_active = Column(Boolean, default=True)
@@ -159,7 +159,7 @@ DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False, default=DEFAULT_TENANT_ID)
+    tenant_id = Column(UUIDString(), ForeignKey("tenants.id"), nullable=False, default=DEFAULT_TENANT_ID)
     username = Column(String, unique=True, index=True)
     hashed_password = Column(String)
     role = Column(String)

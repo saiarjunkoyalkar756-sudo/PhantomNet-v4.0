@@ -28,3 +28,4 @@ psycopg2-binary
 sqlmodel
 slowapi
 asyncpg
+alembic==1.13.1

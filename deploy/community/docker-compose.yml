@@ -52,7 +52,29 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  migrate:
+    image: phantomnet-community-backend:local
+    build:
+      context: ../..
+      dockerfile: backend_api/gateway_service/Dockerfile
+    command: ["python", "-m", "alembic", "-c", "/app/backend_api/alembic.ini", "upgrade", "head"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-phantomnet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-phantomnet}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a 32+ character JWT_SECRET_KEY in .env}
+      PHANTOMNET_GRAPH_BACKEND: ${PHANTOMNET_GRAPH_BACKEND:-postgres}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - phantom_internal
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
   backend:
+    image: phantomnet-community-backend:local
     build:
       context: ../..
       dockerfile: backend_api/gateway_service/Dockerfile
@@ -70,12 +92,15 @@ services:
       PHANTOMNET_OLLAMA_URL: ${PHANTOMNET_OLLAMA_URL:-http://host.docker.internal:11434}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
+      PHANTOMNET_BOOTSTRAP_TOKEN: ${PHANTOMNET_BOOTSTRAP_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${PHANTOMNET_API_PORT:-8001}:8000"
     networks:

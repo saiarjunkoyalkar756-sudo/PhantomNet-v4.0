@@ -311,6 +311,8 @@ BAD_USER_AGENTS = [
 
 @app.middleware("http")
 async def blacklist_middleware(request: Request, call_next):
+    if request.url.path in ("/health", "/ready", "/metrics"):
+        return await call_next(request)
     ip = "127.0.0.1"
     if request.client:
         ip = request.client.host
