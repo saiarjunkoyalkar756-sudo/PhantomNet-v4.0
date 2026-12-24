@@ -75,6 +75,29 @@ class WorkerPool:
     def request_shutdown(self) -> None:
         self._shutdown.set()
 
+    async def renew_lease(
+        self,
+        *,
+        tenant_id: UUID,
+        intent_id: UUID,
+        lease_token: str,
+    ) -> bool:
+        """Renew an intent's WorkerLeaseRow heartbeat if still owned by `lease_token`."""
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=self._lease_ttl_sec)
+        async with self._session_factory() as session:
+            upd = await session.execute(
+                update(WorkerLeaseRow)
+                .where(
+                    WorkerLeaseRow.tenant_id == tenant_id,
+                    WorkerLeaseRow.intent_id == intent_id,
+                    WorkerLeaseRow.lease_token == lease_token,
+                )
+                .values(heartbeat_at=now, expires_at=expires)
+            )
+            await session.commit()
+            return (upd.rowcount or 0) == 1
+
     async def claim_next_intent(
         self,
         *,
