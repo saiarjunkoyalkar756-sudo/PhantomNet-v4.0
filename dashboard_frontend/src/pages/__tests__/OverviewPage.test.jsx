@@ -16,6 +16,8 @@ vi.mock('@/services/platform.service', () => ({
   fetchTrafficOverviewApi: vi.fn(),
   fetchEvidenceOverviewApi: vi.fn(),
   fetchGovernanceOverviewApi: vi.fn(),
+  fetchRuntimeMetricsApi: vi.fn(),
+  fetchBudgetSummaryApi: vi.fn(),
 }));
 
 describe('OverviewPage unified dashboard & live vs demo separation (Phase F)', () => {
@@ -25,6 +27,12 @@ describe('OverviewPage unified dashboard & live vs demo separation (Phase F)', (
     platformService.fetchEvidenceOverviewApi.mockResolvedValue({ data: { data: { total_evidence: 14 } } });
     platformService.fetchGovernanceOverviewApi.mockResolvedValue({
       data: { data: { pending_reviews: 2, simulated_outcomes: 1 } },
+    });
+    platformService.fetchRuntimeMetricsApi.mockResolvedValue({
+      data: { data: { queue_depth: 0, active_workers: 1, dag_duration_seconds: { count: 2, sum: 1.1 } } },
+    });
+    platformService.fetchBudgetSummaryApi.mockResolvedValue({
+      data: { data: { tenant_tokens_used: 120, limits: { max_tenant_tokens: 10000 } } },
     });
   });
 

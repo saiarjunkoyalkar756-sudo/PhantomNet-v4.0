@@ -28,10 +28,12 @@ import usePlatformStore from '@/store/platformStore';
 import {
   fetchAgentsApi,
   fetchAgentSessions,
+  fetchBudgetSummaryApi,
   fetchEvidenceOverviewApi,
   fetchExecutionEvents,
   fetchGovernanceOverviewApi,
   fetchProvidersStatusApi,
+  fetchRuntimeMetricsApi,
   fetchTasks,
   fetchTrafficOverviewApi,
 } from '@/services/platform.service';
@@ -76,6 +78,8 @@ const OverviewPage = () => {
   const [trafficOverview, setTrafficOverview] = useState(null);
   const [evidenceOverview, setEvidenceOverview] = useState(null);
   const [governanceOverview, setGovernanceOverview] = useState(null);
+  const [runtimeMetrics, setRuntimeMetrics] = useState(null);
+  const [budgetSummary, setBudgetSummary] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const handleRefresh = useCallback(() => {
@@ -98,8 +102,10 @@ const OverviewPage = () => {
       fetchTrafficOverviewApi(300),
       fetchEvidenceOverviewApi(),
       fetchGovernanceOverviewApi(),
+      fetchRuntimeMetricsApi(),
+      fetchBudgetSummaryApi(),
     ])
-      .then(([tRes, aRes, sRes, eRes, pRes, trRes, evRes, govRes]) => {
+      .then(([tRes, aRes, sRes, eRes, pRes, trRes, evRes, govRes, rmRes, bsRes]) => {
         if (cancelled) return;
         const warnings = [];
         const pick = (result, label, fallback, setter) => {
@@ -119,6 +125,8 @@ const OverviewPage = () => {
         pick(trRes, 'Traffic Intelligence', null, (v) => setTrafficOverview(v ? unwrap(v) : null));
         pick(evRes, 'Evidence Explorer', null, (v) => setEvidenceOverview(v ? unwrap(v) : null));
         pick(govRes, 'Decision Governance', null, (v) => setGovernanceOverview(v ? unwrap(v) : null));
+        pick(rmRes, 'Runtime Metrics', null, (v) => setRuntimeMetrics(v ? unwrap(v) : null));
+        pick(bsRes, 'Budgets', null, (v) => setBudgetSummary(v ? unwrap(v) : null));
 
         setPartialWarnings(warnings);
         if (tRes.status === 'rejected' && aRes.status === 'rejected') {
@@ -502,6 +510,50 @@ const OverviewPage = () => {
           </div>
         </div>
       </div>
+
+      {!demoMode && (
+        <div className="soc-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--soc-text)]">Runtime Health &amp; Execution Budgets</h2>
+              <p className="text-[11px] text-[var(--soc-faint)]">
+                Live in-process metrics and tenant token consumption (bounded labels, zero mock data).
+              </p>
+            </div>
+            {!runtimeMetrics && !budgetSummary && (
+              <span className="text-[11px] text-[var(--soc-faint)]">Metrics unavailable</span>
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] p-3">
+              <p className="text-[var(--soc-faint)]">Queue Depth</p>
+              <p className="soc-tabular mt-1 text-base font-semibold text-[var(--soc-text)]">
+                {runtimeMetrics ? runtimeMetrics.queue_depth : '—'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] p-3">
+              <p className="text-[var(--soc-faint)]">Active Workers</p>
+              <p className="soc-tabular mt-1 text-base font-semibold text-[var(--soc-text)]">
+                {runtimeMetrics ? runtimeMetrics.active_workers : '—'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] p-3">
+              <p className="text-[var(--soc-faint)]">DAG Runs</p>
+              <p className="soc-tabular mt-1 text-base font-semibold text-[var(--soc-text)]">
+                {runtimeMetrics ? runtimeMetrics.dag_duration_seconds?.count ?? 0 : '—'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] p-3">
+              <p className="text-[var(--soc-faint)]">Tenant Tokens Used</p>
+              <p className="soc-tabular mt-1 text-base font-semibold text-[var(--soc-text)]">
+                {budgetSummary
+                  ? `${budgetSummary.tenant_tokens_used}${budgetSummary.limits?.max_tenant_tokens ? ` / ${budgetSummary.limits.max_tenant_tokens}` : ''}`
+                  : '—'}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

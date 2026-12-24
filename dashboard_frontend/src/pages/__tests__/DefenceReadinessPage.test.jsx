@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   evaluateDetectionsApi: vi.fn(),
   investigateFindingApi: vi.fn(),
   simulateResponseApi: vi.fn(),
+  fetchGovernanceScenariosApi: vi.fn(),
+  runGovernanceScenarioApi: vi.fn(),
+  reviewGovernanceScenarioApi: vi.fn(),
 }));
 
 vi.mock('../../services/platform.service', () => mocks);
@@ -31,6 +34,9 @@ describe('DefenceReadinessPage', () => {
           telemetry_providers_total: 4,
         },
       },
+    });
+    mocks.fetchGovernanceScenariosApi.mockResolvedValue({
+      data: { data: { items: [], catalog: [] } },
     });
     mocks.fetchTelemetryProvidersApi.mockResolvedValue({
       data: {

@@ -15,11 +15,14 @@ import {
   evaluateDetectionsApi,
   fetchDefenceOverviewApi,
   fetchDetectionFindingsApi,
+  fetchGovernanceScenariosApi,
   fetchResponseProvidersApi,
   fetchResponseSimulationsApi,
   fetchTelemetryEventsApi,
   fetchTelemetryProvidersApi,
   investigateFindingApi,
+  reviewGovernanceScenarioApi,
+  runGovernanceScenarioApi,
   simulateResponseApi,
 } from '../services/platform.service';
 
@@ -30,6 +33,7 @@ const TABS = [
   { id: 'telemetry', label: 'Telemetry Sources', icon: Activity },
   { id: 'events', label: 'Events', icon: Activity },
   { id: 'findings', label: 'Detection Findings', icon: ShieldAlert },
+  { id: 'scenarios', label: 'Scenarios', icon: Bot },
   { id: 'simulations', label: 'Response Simulations', icon: History },
   { id: 'providers', label: 'Provider Health', icon: Cpu },
 ];
@@ -50,6 +54,8 @@ const DefenceReadinessPage = () => {
   const [findings, setFindings] = useState([]);
   const [simulations, setSimulations] = useState([]);
   const [respProviders, setRespProviders] = useState([]);
+  const [scenarios, setScenarios] = useState([]);
+  const [scenarioCatalog, setScenarioCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -70,14 +76,20 @@ const DefenceReadinessPage = () => {
       fetchDetectionFindingsApi({ limit: 50 }),
       fetchResponseSimulationsApi({ limit: 50 }),
       fetchResponseProvidersApi(),
+      fetchGovernanceScenariosApi({ limit: 50 }),
     ])
-      .then(([ovR, tpR, fR, sR, rpR]) => {
+      .then(([ovR, tpR, fR, sR, rpR, scR]) => {
         if (cancelled) return;
         if (ovR.status === 'fulfilled') setOverview(unwrap(ovR.value));
         if (tpR.status === 'fulfilled') setTelProviders(unwrap(tpR.value).items || []);
         if (fR.status === 'fulfilled') setFindings(unwrap(fR.value).items || []);
         if (sR.status === 'fulfilled') setSimulations(unwrap(sR.value).items || []);
         if (rpR.status === 'fulfilled') setRespProviders(unwrap(rpR.value).items || []);
+        if (scR.status === 'fulfilled') {
+          const scData = unwrap(scR.value);
+          setScenarios(scData.items || []);
+          setScenarioCatalog(scData.catalog || []);
+        }
         if (ovR.status === 'rejected') {
           setError(ovR.reason?.response?.data?.detail || 'Unable to load defence readiness status.');
         }
@@ -471,6 +483,104 @@ const DefenceReadinessPage = () => {
                 )}
               </div>
             ))
+          )}
+        </div>
+      ) : tab === 'scenarios' ? (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-panel)] p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--soc-muted)]">
+              Synthetic Scenario Catalog (Simulation-Only)
+            </h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {scenarioCatalog.map((item) => (
+                <button
+                  key={item.scenario_key}
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError('');
+                    setNotice('');
+                    try {
+                      await runGovernanceScenarioApi({ scenario_key: item.scenario_key });
+                      setNotice(`Started synthetic scenario '${item.title}' for human approval.`);
+                      reload();
+                    } catch (err) {
+                      setError(err?.response?.data?.detail || 'Failed to start synthetic scenario.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="pn-btn-secondary"
+                >
+                  Run: {item.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {scenarios.length === 0 ? (
+            <div className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-panel)] p-6 text-center text-xs text-[var(--soc-faint)]">
+              No synthetic governance scenarios run yet. Launch one from the catalog above.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {scenarios.map((scn) => (
+                <div key={scn.scenario_id} className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-panel)] p-4 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--soc-text)]">{scn.title}</span>
+                    <span className="rounded border border-[var(--soc-line)] px-2 py-0.5 text-[10px] font-medium uppercase text-[var(--soc-muted)]">
+                      {scn.status} · is_synthetic=true
+                    </span>
+                  </div>
+                  <p className="text-[var(--soc-muted)]">
+                    <span className="font-medium text-[var(--soc-text)]">AI hypothesis:</span> {scn.ai_hypothesis}
+                  </p>
+                  {scn.verified_facts?.length > 0 && (
+                    <ul className="list-disc pl-5 text-[var(--soc-faint)]">
+                      {scn.verified_facts.map((f, idx) => <li key={idx}>{f}</li>)}
+                    </ul>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--soc-line)] pt-2">
+                    <span className="font-mono text-[10px] text-[var(--soc-faint)]">
+                      trace={scn.trace_id || '—'} · prov={scn.provenance_hash || '—'} · conf={Math.round((scn.confidence || 0) * 100)}%
+                    </span>
+                    {['proposed', 'evaluating', 'awaiting_approval'].includes(scn.status) && (
+                      <div className="flex gap-2">
+                        {['approve', 'reject', 'cancel'].map((action) => (
+                          <button
+                            key={action}
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setError('');
+                              try {
+                                await reviewGovernanceScenarioApi(scn.scenario_id, { action, comment: `Operator ${action}` });
+                                setNotice(`Scenario '${scn.title}' updated (${action}).`);
+                                reload();
+                              } catch (err) {
+                                setError(err?.response?.data?.detail || `Scenario ${action} failed.`);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className={action === 'approve' ? 'pn-btn-primary' : 'pn-btn-secondary'}
+                          >
+                            {action}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {scn.verification?.verified && (
+                      <span className="text-[10px] font-medium text-teal-400">
+                        {scn.verification.summary}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       ) : tab === 'simulations' ? (

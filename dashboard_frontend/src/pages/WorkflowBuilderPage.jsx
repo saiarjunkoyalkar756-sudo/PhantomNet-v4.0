@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  Play,
   Plus,
   RotateCcw,
   Save,
@@ -25,8 +26,10 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import usePlatformStore from '@/store/platformStore';
 import useAuthStore from '@/store/authStore';
+import { executeWorkflowDagApi, validateWorkflowDagApi } from '@/services/platform.service';
 import { validateWorkflowDag } from '@/utils/workflowValidation';
 import { DemoNotice, PageTitle, StatusBadge } from '@/components/platform/PlatformBadges';
 
@@ -270,6 +273,88 @@ const WorkflowBuilderPage = () => {
     window.setTimeout(() => setSaveLabel('Save Graph'), 1800);
   };
 
+  const [dagNotice, setDagNotice] = useState(null);
+  const [lastRunTaskId, setLastRunTaskId] = useState(null);
+  const [dagBusy, setDagBusy] = useState(false);
+
+  const _toDagPayload = () => ({
+    nodes: nodes.map((n) => ({
+      node_key: n.id,
+      node_type: ['start', 'end', 'trigger', 'task', 'subtask', 'agent', 'tool', 'condition', 'approval', 'summary'].includes(
+        String(n.data?.kind || 'subtask').toLowerCase()
+      )
+        ? String(n.data?.kind || 'subtask').toLowerCase()
+        : 'subtask',
+      label: n.data?.label || n.id,
+      position_x: n.position?.x || 0,
+      position_y: n.position?.y || 0,
+      attributes: {},
+    })),
+    edges: edges.map((e) => ({
+      source_node_key: e.source,
+      target_node_key: e.target,
+      relation: 'depends_on',
+      weight: 1.0,
+    })),
+  });
+
+  const handleBackendValidate = async () => {
+    setValidationErrors([]);
+    setDagNotice(null);
+    if (demoMode) {
+      const check = validateWorkflowDag(nodes, edges);
+      if (check.valid) setDagNotice('Client-side DAG check passed (demo mode).');
+      else setValidationErrors(check.errors);
+      return;
+    }
+    setDagBusy(true);
+    try {
+      const res = await validateWorkflowDagApi(_toDagPayload());
+      const data = res?.data?.data ?? res?.data ?? {};
+      if (data.valid) {
+        setDagNotice(`DAG valid: ${data.node_count} node(s), ${data.edge_count} edge(s), ${(data.layers || []).length} execution layer(s).`);
+      } else {
+        setValidationErrors(data.errors || ['Workflow DAG validation failed.']);
+      }
+    } catch (err) {
+      setValidationErrors([err?.response?.data?.detail?.message || err?.response?.data?.detail || 'Backend DAG validation unavailable.']);
+    } finally {
+      setDagBusy(false);
+    }
+  };
+
+  const handleExecuteDag = async () => {
+    setValidationErrors([]);
+    setDagNotice(null);
+    setLastRunTaskId(null);
+    if (demoMode) {
+      setValidationErrors(['Sign in to execute a persisted DAG workflow on the backend.']);
+      return;
+    }
+    setDagBusy(true);
+    try {
+      const res = await executeWorkflowDagApi({
+        title: `Workflow Run (${nodes.length} steps)`,
+        failure_policy: 'fail_fast',
+        run_immediately: true,
+        ..._toDagPayload(),
+      });
+      const data = res?.data?.data ?? res?.data ?? {};
+      const tid = data?.task?.id || null;
+      setLastRunTaskId(tid);
+      setDagNotice(`DAG workflow queued across ${(data.layers || []).length} layer(s).`);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setValidationErrors(
+        Array.isArray(detail?.errors)
+          ? detail.errors
+          : [detail?.message || detail || 'Workflow execution failed.']
+      );
+    } finally {
+      setDagBusy(false);
+    }
+  };
+
   return (
     <div className="soc-page soc-panel-enter mx-auto flex max-w-[1480px] flex-col gap-4">
       <PageTitle
@@ -281,15 +366,32 @@ const WorkflowBuilderPage = () => {
             <button type="button" onClick={handleReset} className="pn-btn-secondary">
               <RotateCcw size={13} /> Reset
             </button>
+            <button type="button" onClick={handleBackendValidate} disabled={dagBusy} className="pn-btn-secondary">
+              <ShieldCheck size={13} /> Validate DAG
+            </button>
             <button type="button" onClick={handleSave} className="pn-btn-secondary">
               <Save size={13} /> {saveLabel}{dirty ? ' *' : ''}
             </button>
-            <button type="button" onClick={handleAddNode} className="pn-btn-primary">
+            <button type="button" onClick={handleExecuteDag} disabled={dagBusy} className="pn-btn-primary">
+              <Play size={13} /> Execute DAG
+            </button>
+            <button type="button" onClick={handleAddNode} className="pn-btn-secondary">
               <Plus size={14} /> Add Step
             </button>
           </>
         }
       />
+
+      {dagNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 px-4 py-2 text-xs text-teal-400">
+          <span>{dagNotice}</span>
+          {lastRunTaskId && (
+            <Link to={`/tasks/${lastRunTaskId}`} className="font-medium underline">
+              Inspect Task Run →
+            </Link>
+          )}
+        </div>
+      )}
 
       {demoMode ? (
         <DemoNotice message="This workflow graph uses React Flow with local sample nodes. Drag nodes, connect handles, zoom/pan, search, collapse cards, or click any node to inspect details." />

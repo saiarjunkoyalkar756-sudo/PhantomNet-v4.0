@@ -182,3 +182,13 @@ export const fetchGovernanceScenariosApi = (params = {}) => api.get('/platform/g
 export const runGovernanceScenarioApi = (payload) => api.post('/platform/governance/scenarios/run', payload);
 export const reviewGovernanceScenarioApi = (scenarioId, payload) =>
   api.post(`/platform/governance/scenarios/${scenarioId}/review`, payload);
+
+// Phase I3/I4: DAG Workflow Validation/Execution & Runtime Observability
+export const validateWorkflowDagApi = (payload) =>
+  api.post('/platform/workflows/validate', payload);
+export const executeWorkflowDagApi = (payload) =>
+  api.post('/platform/workflows/execute', payload);
+export const fetchRuntimeMetricsApi = () => api.get('/platform/metrics/runtime');
+export const fetchBudgetSummaryApi = () => api.get('/platform/budgets/summary');
+export const fetchTaskTimelineApi = (taskId, params = {}) =>
+  api.get(`/platform/tasks/${taskId}/timeline`, { params });
