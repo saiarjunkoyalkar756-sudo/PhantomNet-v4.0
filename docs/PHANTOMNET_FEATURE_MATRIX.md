@@ -12,7 +12,7 @@
 | Structured Knowledge & Memory (Phase Y) | Implemented & Tested | Simulation-only | 9 types, supersession, conflicts, role-scoped |
 | Synthetic Evaluation Dashboard (Phase Z) | Implemented & Tested | Simulation-only | `/evaluations` UI + JSON export |
 | Governance & Integration Contracts (Phase V/AA) | Implemented & Tested | `enforcement_enabled=false` | No live cyber connectors enabled |
-| Resilience & Recovery Planning (Phase AB) | Implemented & Tested | Simulation-only | Self-approval blocked, verification evidence required |
-| Autonomous Delegation Dispatch (Phase AC) | Implemented & Tested | `at_least_once_idempotent` | Batch enqueue + parent aggregation + lease overview |
+| Resilience & Recovery Planning (Phase AB) | Implemented & Tested | Simulation-only | `/recovery` UI, self-approval blocked, verification evidence required |
+| Autonomous Delegation Dispatch (Phase AC) | Implemented & Tested | `at_least_once_idempotent` | `/workers` UI, batch enqueue, parent aggregation, lease overview |
 | Neural Vector / Embedding Semantic Search | Not Implemented | Planned optional adapter | Baseline is honest hybrid keyword/tag/recency/confidence |
 | Live Cyber Monitoring / Blocking / Firewall Ops | Out of Scope | Disabled | Strictly synthetic & simulation-only |

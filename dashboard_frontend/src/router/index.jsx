@@ -20,6 +20,8 @@ const EvidenceExplorerPage = lazy(() => import('../pages/EvidenceExplorerPage'))
 const DecisionsPage = lazy(() => import('../pages/DecisionsPage'));
 const DefenceReadinessPage = lazy(() => import('../pages/DefenceReadinessPage'));
 const EvaluationsDashboardPage = lazy(() => import('../pages/EvaluationsDashboardPage'));
+const RecoveryWorkspacePage = lazy(() => import('../pages/RecoveryWorkspacePage'));
+const WorkersDispatchPage = lazy(() => import('../pages/WorkersDispatchPage'));
 const KnowledgeMemoryPage = lazy(() => import('../pages/KnowledgeMemoryPage'));
 const FindingsPage = lazy(() => import('../pages/FindingsPage'));
 const ApprovalsPage = lazy(() => import('../pages/ApprovalsPage'));
@@ -91,6 +93,8 @@ const router = createBrowserRouter([
       { path: 'decisions', element: <DecisionsPage /> },
       { path: 'defence-readiness', element: <DefenceReadinessPage /> },
       { path: 'evaluations', element: <EvaluationsDashboardPage /> },
+      { path: 'recovery', element: <RecoveryWorkspacePage /> },
+      { path: 'workers', element: <WorkersDispatchPage /> },
       { path: 'memory', element: <KnowledgeMemoryPage /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'approvals', element: <ApprovalsPage /> },

@@ -232,3 +232,17 @@ export const recordInvestigationLessonApi = (payload) => api.post('/platform/kno
 export const fetchGovernanceEvaluationsApi = (params = {}) => api.get('/platform/governance/evaluations', { params });
 export const runGovernanceEvaluationApi = () => api.post('/platform/governance/evaluations/run', {});
 export const fetchIntegrationContractsApi = () => api.get('/platform/governance/integrations/contracts');
+
+// Phase AB: Resilience & Recovery Planning (Simulation-Only)
+export const fetchRecoveryPlansApi = (params = {}) => api.get('/platform/recovery/plans', { params });
+export const createRecoveryPlanApi = (payload) => api.post('/platform/recovery/plans', payload);
+export const approveRecoveryPlanApi = (planId) =>
+  api.post(`/platform/recovery/plans/${encodeURIComponent(planId)}/approve`, {});
+export const verifyRecoveryPlanApi = (planId, payload) =>
+  api.post(`/platform/recovery/plans/${encodeURIComponent(planId)}/verify`, payload);
+
+// Phase AC: Distributed Runtime & Autonomous Dispatch
+export const fetchRuntimeDispatchOverviewApi = () => api.get('/platform/runtime/dispatch/overview');
+export const dispatchBatchApi = (payload) => api.post('/platform/runtime/dispatch/batch', payload);
+export const aggregateDispatchApi = (parentTaskId) =>
+  api.post(`/platform/runtime/dispatch/${parentTaskId}/aggregate`, {});

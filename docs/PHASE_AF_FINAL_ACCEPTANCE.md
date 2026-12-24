@@ -16,7 +16,7 @@
 | 8. Evaluation (Phase Z) | Implemented & Tested | Deterministic metrics, history, JSON export UI |
 | 9. Recovery (Phase AB) | Implemented & Tested | Human approval + verification evidence required |
 | 10. Distributed runtime (Phase AC) | Implemented & Tested | `at_least_once_idempotent` batch dispatch + aggregation |
-| 11. Frontend completeness | Implemented & Tested | Real APIs across `/multi-agent`, `/investigations`, `/memory`, `/evaluations` |
+| 11. Frontend completeness | Implemented & Tested | Real APIs across `/multi-agent`, `/investigations`, `/memory`, `/evaluations`, `/recovery`, `/workers` |
 | 12. Database reliability | Implemented & Tested | Disposable PG16 upgrade/downgrade/upgrade PASS |
 | 13. Self-hosting | Implemented & Tested | Compose + optional `--profile worker` verified |
 | 14. Production readiness | Partially Implemented | Needs backup drill, external pentest, shared Redis breakers/metrics |
