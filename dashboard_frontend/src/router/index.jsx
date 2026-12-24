@@ -11,6 +11,7 @@ const NewTaskPage = lazy(() => import('../pages/NewTaskPage'));
 const TasksSessionsPage = lazy(() => import('../pages/TasksSessionsPage'));
 const TaskDetailPage = lazy(() => import('../pages/TaskDetailPage'));
 const AgentManagementPage = lazy(() => import('../pages/AgentManagementPage'));
+const MultiAgentWorkspacePage = lazy(() => import('../pages/MultiAgentWorkspacePage'));
 const WorkflowBuilderPage = lazy(() => import('../pages/WorkflowBuilderPage'));
 const ExplorationGraphPage = lazy(() => import('../pages/ExplorationGraphPage'));
 const TrafficIntelligencePage = lazy(() => import('../pages/TrafficIntelligencePage'));
@@ -79,6 +80,7 @@ const router = createBrowserRouter([
       { path: 'tasks', element: <TasksSessionsPage /> },
       { path: 'tasks/:taskId', element: <TaskDetailPage /> },
       { path: 'agent-management', element: <AgentManagementPage /> },
+      { path: 'multi-agent', element: <MultiAgentWorkspacePage /> },
       { path: 'workflows', element: <WorkflowBuilderPage /> },
       { path: 'exploration-graph', element: <ExplorationGraphPage /> },
       { path: 'traffic-intelligence', element: <TrafficIntelligencePage /> },

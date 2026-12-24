@@ -197,3 +197,13 @@ export const fetchTaskTimelineApi = (taskId, params = {}) =>
 export const deduplicateMemoryApi = () => api.post('/platform/memory/deduplicate', {});
 export const compactMemoryApi = (payload) => api.post('/platform/memory/compact', payload);
 export const cleanupMemoryApi = (payload) => api.post('/platform/memory/cleanup', payload);
+
+// Phase W: Multi-Agent Role Registry, Controlled Delegation & Messaging
+export const fetchMultiAgentRolesApi = (params = {}) => api.get('/platform/multi-agent/roles', { params });
+export const registerMultiAgentRoleApi = (payload) => api.post('/platform/multi-agent/roles', payload);
+export const fetchMultiAgentDelegationsApi = (params = {}) => api.get('/platform/multi-agent/delegations', { params });
+export const createMultiAgentDelegationApi = (payload) => api.post('/platform/multi-agent/delegations', payload);
+export const cancelMultiAgentDelegationApi = (rootTaskId, payload = {}) =>
+  api.post(`/platform/multi-agent/delegations/${rootTaskId}/cancel`, payload);
+export const fetchMultiAgentMessagesApi = (params = {}) => api.get('/platform/multi-agent/messages', { params });
+export const sendMultiAgentMessageApi = (payload) => api.post('/platform/multi-agent/messages', payload);

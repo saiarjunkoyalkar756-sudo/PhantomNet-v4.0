@@ -23,6 +23,7 @@ const primarySections = [
     label: 'Agents & Graphs',
     items: [
       { icon: Bot, label: 'Agent Management', to: '/agent-management' },
+      { icon: UsersRound, label: 'Multi-Agent', to: '/multi-agent' },
       { icon: Workflow, label: 'Workflow Builder', to: '/workflows' },
       { icon: Radar, label: 'Traffic Intelligence', to: '/traffic-intelligence' },
       { icon: FileCheck2, label: 'Evidence Explorer', to: '/evidence' },

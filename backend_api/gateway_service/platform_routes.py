@@ -2166,3 +2166,223 @@ async def list_integration_contracts_route(
             "items": items,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase W: Multi-Agent Role Registry, Controlled Delegation & Messaging
+# ---------------------------------------------------------------------------
+
+
+class AgentRoleRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role_key: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=128)
+    description: str = Field(default="", max_length=1000)
+    version: str = Field(default="1.0.0", max_length=32)
+    capabilities: list[str] = Field(default_factory=list)
+    allowed_delegate_roles: list[str] = Field(default_factory=list)
+    default_budget: dict[str, int] | None = None
+    requires_human_approval: bool = False
+    lifecycle_state: str = Field(default="active", max_length=32)
+
+
+class DelegateTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parent_task_id: UUID
+    from_role: str = Field(..., min_length=1, max_length=64)
+    to_role: str = Field(..., min_length=1, max_length=64)
+    goal: str = Field(..., min_length=1, max_length=2000)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    requested_budget: dict[str, int] | None = None
+
+
+class CancelDelegationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(default="Parent task cancelled", max_length=500)
+
+
+class AgentMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: UUID
+    sender_role: str = Field(..., min_length=1, max_length=64)
+    recipient_role: str = Field(..., min_length=1, max_length=64)
+    message_type: Literal["request", "response", "finding", "handoff", "failure", "escalation"]
+    payload: dict[str, Any] = Field(default_factory=dict)
+    provenance: str = Field(default="multi_agent_runtime", max_length=128)
+    parent_task_id: UUID | None = None
+    hop_count: int = Field(default=0, ge=0, le=12)
+
+
+@router.get("/multi-agent/roles")
+async def list_multi_agent_roles_route(
+    include_archived: bool = Query(default=False),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import list_agent_roles
+
+    tid = _tenant_uuid(current_user)
+    items = await list_agent_roles(db, tenant_id=tid, include_archived=include_archived)
+    return success_response(data={"items": items, "simulation_only": True})
+
+
+@router.post("/multi-agent/roles", status_code=status.HTTP_201_CREATED)
+async def register_multi_agent_role_route(
+    body: AgentRoleRegisterRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import MultiAgentError, register_agent_role
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await register_agent_role(
+            db,
+            tenant_id=tid,
+            role_key=body.role_key,
+            name=body.name,
+            description=body.description,
+            version=body.version,
+            capabilities=body.capabilities,
+            allowed_delegate_roles=body.allowed_delegate_roles,
+            default_budget=body.default_budget,
+            requires_human_approval=body.requires_human_approval,
+            lifecycle_state=body.lifecycle_state,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except MultiAgentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/multi-agent/delegations")
+async def list_multi_agent_delegations_route(
+    parent_task_id: UUID | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=250),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import list_delegations
+
+    tid = _tenant_uuid(current_user)
+    items = await list_delegations(db, tenant_id=tid, parent_task_id=parent_task_id, limit=limit)
+    return success_response(data={"items": items, "simulation_only": True})
+
+
+@router.post("/multi-agent/delegations", status_code=status.HTTP_201_CREATED)
+async def create_multi_agent_delegation_route(
+    body: DelegateTaskRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import (
+        DelegationBudgetError,
+        DelegationCycleError,
+        DelegationForbiddenError,
+        MultiAgentError,
+        delegate_task,
+    )
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await delegate_task(
+            db,
+            tenant_id=tid,
+            parent_task_id=body.parent_task_id,
+            from_role=body.from_role,
+            to_role=body.to_role,
+            goal=body.goal,
+            actor=str(getattr(current_user, "username", "operator")),
+            idempotency_key=body.idempotency_key,
+            requested_budget=body.requested_budget,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DelegationForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (DelegationCycleError, DelegationBudgetError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except MultiAgentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/multi-agent/delegations/{root_task_id}/cancel")
+async def cancel_multi_agent_delegation_route(
+    root_task_id: UUID,
+    body: CancelDelegationRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import cancel_delegation_tree
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await cancel_delegation_tree(
+            db,
+            tenant_id=tid,
+            root_task_id=root_task_id,
+            reason=body.reason,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/multi-agent/messages")
+async def list_multi_agent_messages_route(
+    task_id: UUID | None = Query(default=None),
+    trace_id: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=250),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import list_agent_messages
+
+    tid = _tenant_uuid(current_user)
+    items = await list_agent_messages(db, tenant_id=tid, task_id=task_id, trace_id=trace_id, limit=limit)
+    return success_response(data={"items": items})
+
+
+@router.post("/multi-agent/messages", status_code=status.HTTP_201_CREATED)
+async def send_multi_agent_message_route(
+    body: AgentMessageRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.multi_agent import (
+        DelegationCycleError,
+        MultiAgentError,
+        send_agent_message,
+    )
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await send_agent_message(
+            db,
+            tenant_id=tid,
+            task_id=body.task_id,
+            sender_role=body.sender_role,
+            recipient_role=body.recipient_role,
+            message_type=body.message_type,
+            payload=body.payload,
+            provenance=body.provenance,
+            parent_task_id=body.parent_task_id,
+            hop_count=body.hop_count,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DelegationCycleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except MultiAgentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
