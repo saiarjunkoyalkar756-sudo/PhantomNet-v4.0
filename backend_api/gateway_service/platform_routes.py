@@ -2115,3 +2115,54 @@ async def review_scenario_route(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase V2/V3: Synthetic Defence Evaluations & Integration Contracts
+# ---------------------------------------------------------------------------
+
+
+@router.get("/governance/evaluations")
+async def list_evaluations_route(
+    limit: int = Query(default=25, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.evaluation import list_evaluations
+
+    tid = _tenant_uuid(current_user)
+    items = await list_evaluations(db, tenant_id=tid, limit=limit)
+    return success_response(data={"items": items})
+
+
+@router.post("/governance/evaluations/run", status_code=status.HTTP_201_CREATED)
+async def run_evaluation_route(
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.governance.evaluation import run_and_persist_evaluation
+
+    tid = _tenant_uuid(current_user)
+    data = await run_and_persist_evaluation(
+        db,
+        tenant_id=tid,
+        actor=str(getattr(current_user, "username", "operator")),
+    )
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/governance/integrations/contracts")
+async def list_integration_contracts_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    from backend_api.governance.integration_contracts import list_integration_contracts
+
+    items = list_integration_contracts()
+    return success_response(
+        data={
+            "mode": "simulation_only",
+            "live_enforcement_available": False,
+            "items": items,
+        }
+    )
