@@ -192,3 +192,8 @@ export const fetchRuntimeMetricsApi = () => api.get('/platform/metrics/runtime')
 export const fetchBudgetSummaryApi = () => api.get('/platform/budgets/summary');
 export const fetchTaskTimelineApi = (taskId, params = {}) =>
   api.get(`/platform/tasks/${taskId}/timeline`, { params });
+
+// Phase J / O4: Memory Lifecycle
+export const deduplicateMemoryApi = () => api.post('/platform/memory/deduplicate', {});
+export const compactMemoryApi = (payload) => api.post('/platform/memory/compact', payload);
+export const cleanupMemoryApi = (payload) => api.post('/platform/memory/cleanup', payload);

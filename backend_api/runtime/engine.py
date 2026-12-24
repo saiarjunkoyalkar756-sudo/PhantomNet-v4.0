@@ -12,6 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend_api.runtime.graph_sync import sync_task_to_dual_graphs
 from backend_api.runtime.manager import PlatformManager
+from backend_api.runtime.observability import (
+    BudgetExhaustedError,
+    ExecutionBudget,
+    enforce_execution_budget,
+    runtime_metrics,
+)
 from backend_api.runtime.planner import AutonomousPlanner, compute_open_fingerprint
 from backend_api.runtime.worker import WorkerPool
 from backend_api.shared.database import AgentIntentRow, MemoryRecordRow, TaskSessionRow
@@ -30,6 +36,7 @@ class AutonomousEngine:
         max_iterations: int = 12,
         max_duration_sec: float = 60.0,
         no_progress_limit: int = 4,
+        budget: ExecutionBudget | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._manager = manager or PlatformManager()
@@ -38,6 +45,7 @@ class AutonomousEngine:
         self._max_iterations = max(1, int(max_iterations))
         self._max_duration_sec = max(0.5, float(max_duration_sec))
         self._no_progress_limit = max(1, int(no_progress_limit))
+        self._budget = budget
 
     async def run_task(self, *, tenant_id: UUID, task_id: UUID) -> TaskSessionRow:
         """Execute a task until completion, failure, pause, cancellation, or budget limit."""
@@ -69,6 +77,8 @@ class AutonomousEngine:
                     task = await self._manager.transition_task(
                         session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="Execution duration budget exceeded."
                     )
+                    runtime_metrics.inc_budget_exhausted("duration")
+                    runtime_metrics.inc_task("budget_exhausted")
                     await session.commit()
                     return task
 
@@ -78,9 +88,47 @@ class AutonomousEngine:
                     task = await self._manager.transition_task(
                         session, tenant_id=tenant_id, task_id=task_id, next_status="cancelled", reason="Task cancelled cooperatively."
                     )
+                    runtime_metrics.inc_task("cancelled")
                     await session.commit()
                     return task
                 if task.status in {"paused", "cancelled", "completed", "failed", "waiting_for_input"}:
+                    return task
+
+                effective_budget = self._budget or ExecutionBudget.from_dict((task.checkpoint or {}).get("budget"))
+                try:
+                    budget_status = await enforce_execution_budget(
+                        session,
+                        tenant_id=tenant_id,
+                        task=task,
+                        budget=effective_budget,
+                        turns_used=_iteration,
+                        elapsed_sec=time.monotonic() - started,
+                        is_workflow=False,
+                    )
+                    cp = dict(task.checkpoint or {})
+                    cp["budget_status"] = budget_status
+                    task.checkpoint = cp
+                except BudgetExhaustedError as exc:
+                    cp = dict(task.checkpoint or {})
+                    cp["budget_status"] = {"status": "exhausted", "reason": exc.reason, "message": str(exc)}
+                    task.checkpoint = cp
+                    task.summary = f"Budget exhausted ({exc.reason}): {exc}"
+                    task = await self._manager.transition_task(
+                        session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason=task.summary
+                    )
+                    await self._manager._events.append_event(
+                        session,
+                        tenant_id=tenant_id,
+                        task_id=task_id,
+                        session_id=task.agent_session_id,
+                        actor="engine",
+                        action="task.budget_exhausted",
+                        level="error",
+                        message=task.summary,
+                        payload={"reason": exc.reason, "turns_used": _iteration},
+                    )
+                    runtime_metrics.inc_task("budget_exhausted")
+                    await session.commit()
                     return task
 
                 intents = (

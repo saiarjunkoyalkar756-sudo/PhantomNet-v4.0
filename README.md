@@ -2,7 +2,9 @@
 
 > **Capable, composable, yours.** A self-hosted AI agent platform with optional, governed security operations (SOC) modules.
 >
-> **Community Self-Hosting Quick Start:** See [docs/OPEN_SOURCE_SELF_HOSTING.md](docs/OPEN_SOURCE_SELF_HOSTING.md) and `deploy/community/docker-compose.yml` for the PostgreSQL-first community installation guide (with optional `--profile streaming` and `--profile neo4j`).
+> **Community Self-Hosting Quick Start:** See [docs/OPEN_SOURCE_SELF_HOSTING.md](docs/OPEN_SOURCE_SELF_HOSTING.md) and `deploy/community/docker-compose.yml` for the PostgreSQL-first community installation guide (with optional `--profile worker`, `--profile streaming`, and `--profile neo4j`).
+>
+> **Runtime Configuration (Phases I4 / M2 / O):** Readiness probes (`GET /ready`) require PostgreSQL (`database`) and Redis by default (`PHANTOMNET_REQUIRE_REDIS=true`). Kafka/Redpanda and Neo4j are optional unless explicitly enabled (`PHANTOMNET_ENABLE_KAFKA=true`, `PHANTOMNET_ENABLE_NEO4J=true`, or `PHANTOMNET_GRAPH_BACKEND=neo4j`). Execution budgets are configured via `PHANTOMNET_MAX_TASK_DURATION_SEC`, `PHANTOMNET_MAX_WORKFLOW_DURATION_SEC`, `PHANTOMNET_MAX_AGENT_TURNS`, `PHANTOMNET_MAX_TASK_TOKENS`, and `PHANTOMNET_MAX_TENANT_TOKENS` (documented in `deploy/community/.env.example`).
 
 PhantomNet v4.0 is a composable SOC platform built for security teams that want a practical alternative to vendor lock-in. It brings together canonical security-event ingestion, correlation and MITRE-aligned evidence, endpoint inventory, case workflows, controlled breach-and-attack simulation (BAS), threat context, graph analysis, and operator-facing dashboards.
 

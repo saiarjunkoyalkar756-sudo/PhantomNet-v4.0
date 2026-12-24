@@ -1,10 +1,16 @@
 import { useMemo, useState } from 'react';
-import { Brain, Plus, Search } from 'lucide-react';
+import { Brain, Plus, Search, Trash2 } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
+import { cleanupMemoryApi, deduplicateMemoryApi } from '@/services/platform.service';
 import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
 
 const KnowledgeMemoryPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { memoryRecords, addMemoryRecord } = usePlatformStore();
+  const [lifecycleMsg, setLifecycleMsg] = useState(null);
+  const [lifecycleErr, setLifecycleErr] = useState(null);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [showForm, setShowForm] = useState(false);
@@ -50,6 +56,87 @@ const KnowledgeMemoryPage = () => {
       />
 
       <DemoNotice />
+
+      {!demoMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-4 py-2.5 text-xs">
+          <span className="text-[var(--soc-muted)]">
+            Memory lifecycle (pinned records are always preserved):
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={lifecycleBusy}
+              className="pn-btn-secondary"
+              onClick={async () => {
+                setLifecycleBusy(true);
+                setLifecycleErr(null);
+                try {
+                  const res = await deduplicateMemoryApi();
+                  const data = res?.data?.data ?? res?.data ?? {};
+                  setLifecycleMsg(`Duplicate scan complete: ${data.group_count ?? 0} duplicate group(s) found.`);
+                } catch (err) {
+                  setLifecycleErr(err?.response?.data?.detail || 'Duplicate scan unavailable.');
+                } finally {
+                  setLifecycleBusy(false);
+                }
+              }}
+            >
+              Find Duplicates
+            </button>
+            <button
+              type="button"
+              disabled={lifecycleBusy}
+              className="pn-btn-secondary"
+              onClick={async () => {
+                setLifecycleBusy(true);
+                setLifecycleErr(null);
+                try {
+                  const res = await cleanupMemoryApi({ max_age_days: 90, dry_run: true });
+                  const data = res?.data?.data ?? res?.data ?? {};
+                  setLifecycleMsg(`Cleanup preview (90d TTL): ${data.eligible_count ?? 0} unpinned record(s) eligible.`);
+                } catch (err) {
+                  setLifecycleErr(err?.response?.data?.detail || 'Cleanup preview unavailable.');
+                } finally {
+                  setLifecycleBusy(false);
+                }
+              }}
+            >
+              Preview Cleanup (90d)
+            </button>
+            <button
+              type="button"
+              disabled={lifecycleBusy}
+              className="pn-btn-secondary"
+              onClick={async () => {
+                if (!window.confirm('Purge unpinned memory records older than 90 days?')) return;
+                setLifecycleBusy(true);
+                setLifecycleErr(null);
+                try {
+                  const res = await cleanupMemoryApi({ max_age_days: 90, dry_run: false });
+                  const data = res?.data?.data ?? res?.data ?? {};
+                  setLifecycleMsg(`Cleanup complete: purged ${data.deleted_count ?? 0} expired unpinned record(s).`);
+                } catch (err) {
+                  setLifecycleErr(err?.response?.data?.detail || 'Cleanup failed.');
+                } finally {
+                  setLifecycleBusy(false);
+                }
+              }}
+            >
+              <Trash2 size={12} /> Purge Expired
+            </button>
+          </div>
+        </div>
+      )}
+      {lifecycleMsg && (
+        <div className="rounded-lg border border-teal-500/30 bg-teal-500/10 px-4 py-2 text-xs text-teal-400">
+          {lifecycleMsg}
+        </div>
+      )}
+      {lifecycleErr && (
+        <div role="alert" className="rounded-lg border border-[var(--soc-sev-critical-border)] bg-[var(--soc-sev-critical-bg)] px-4 py-2 text-xs text-[var(--soc-sev-critical)]">
+          {lifecycleErr}
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={handleCreate} className="soc-card space-y-3 p-5">

@@ -75,9 +75,11 @@ class AutonomousPlanner:
         self,
         *,
         llm_client: LlmProviderClient | None = None,
+        provider_pool: Any | None = None,
         event_repo: ExecutionEventRepository | None = None,
     ) -> None:
         self._llm = llm_client or LlmProviderClient()
+        self._provider_pool = provider_pool
         self._events = event_repo or ExecutionEventRepository()
 
     async def plan_next(
@@ -155,6 +157,7 @@ class AutonomousPlanner:
             memories=memories,
             agent_snapshot=agent_snapshot,
         )
+        pool_meta = dict(getattr(self, "_last_pool_meta", None) or {})
 
         # Never allow completion if there are still pending/claimed intents or zero completed work.
         has_unfinished = any(i.status in {"pending", "claimed"} for i in existing)
@@ -204,6 +207,8 @@ class AutonomousPlanner:
             plan_payload["provider"] = plan_provider
         if plan_model:
             plan_payload["model"] = plan_model
+        if pool_meta:
+            plan_payload.update(pool_meta)
         await self._events.append_event(
             session,
             tenant_id=tenant_id,
@@ -259,6 +264,7 @@ class AutonomousPlanner:
             )
 
         snap = agent_snapshot or {}
+        self._last_pool_meta: dict[str, Any] = {}
         effective_llm = self._llm
         if self._llm.provider == "" and (snap.get("model_provider") or snap.get("model_name")):
             effective_llm = LlmProviderClient(
@@ -266,7 +272,7 @@ class AutonomousPlanner:
                 model=snap.get("model_name") or None,
             )
 
-        if not existing and effective_llm.configured:
+        if not existing and (self._provider_pool is not None or effective_llm.configured):
             memory_context = "\n".join(f"- {m.title}: {m.content[:180]}" for m in memories)
             safe_memory = wrap_untrusted_log(memory_context, max_chars=2500) if memory_context else "(none)"
             custom_instructions = str(snap.get("system_instructions") or "").strip()
@@ -282,15 +288,44 @@ class AutonomousPlanner:
                 "{\"idempotency_key\": \"...\", \"intent_type\": \"read_document|extract_requirements|summarize|generate_report\", "
                 "\"title\": \"...\", \"objective\": \"...\", \"priority\": 10, \"depends_on\": [], \"input_payload\": {}}]}"
             )
-            raw = effective_llm.complete_json(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-            )
+            raw: dict[str, Any] | None = None
+            used_provider: str | None = effective_llm.provider or None
+            used_model: str | None = effective_llm.model or None
+
+            if self._provider_pool is not None:
+                import json as _json
+
+                pooled = self._provider_pool.execute_chat(
+                    system_prompt=system_prompt,
+                    messages=[{"role": "user", "content": user_prompt}],
+                )
+                self._last_pool_meta = {
+                    "provider_used": pooled.provider_used,
+                    "profile_used": pooled.profile_used,
+                    "fallback_used": pooled.fallback_used,
+                    "fallback_reason": pooled.fallback_reason,
+                    "attempt_count": len(pooled.attempts),
+                }
+                if pooled.result.ok and pooled.result.text:
+                    used_provider = pooled.provider_used
+                    used_model = pooled.model_used
+                    try:
+                        parsed_json = _json.loads(pooled.result.text)
+                        if isinstance(parsed_json, dict):
+                            raw = parsed_json
+                    except Exception:
+                        raw = None
+            else:
+                raw = effective_llm.complete_json(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                )
+
             if isinstance(raw, dict):
                 try:
                     parsed = PlannerDecision.model_validate(raw)
                     if parsed.intents and validate_plan_dependencies(parsed, existing_keys) is None:
-                        return parsed, "llm", effective_llm.provider or None, effective_llm.model or None
+                        return parsed, "llm", used_provider, used_model
                 except Exception:
                     pass  # Fall back cleanly to deterministic planner
 

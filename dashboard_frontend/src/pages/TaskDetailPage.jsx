@@ -20,6 +20,7 @@ import {
   fetchTaskCheckpoints,
   fetchTaskIntents,
   fetchTaskInteractions,
+  fetchTaskTimelineApi,
   pauseTaskApi,
   respondTaskInteraction,
   resumeTaskApi,
@@ -56,6 +57,8 @@ const TaskDetailPage = () => {
   const [memories, setMemories] = useState([]);
   const [interactions, setInteractions] = useState([]);
   const [usage, setUsage] = useState({ total_input_tokens: 0, total_output_tokens: 0, items: [] });
+  const [timeline, setTimeline] = useState([]);
+  const [timelineError, setTimelineError] = useState('');
   const [sseStatus, setSseStatus] = useState('idle');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -77,20 +80,31 @@ const TaskDetailPage = () => {
     }
     setLoading(true);
     try {
-      const [t, intRes, cpRes, memRes, iaRes, uRes] = await Promise.all([
+      const [t, intRes, cpRes, memRes, iaRes, uRes, tlRes] = await Promise.allSettled([
         fetchTaskById(taskId),
         fetchTaskIntents(taskId),
         fetchTaskCheckpoints(taskId),
         searchMemoryApi({ limit: 20 }),
         fetchTaskInteractions(taskId),
         fetchProviderUsageApi(taskId),
+        fetchTaskTimelineApi(taskId, { limit: 200 }),
       ]);
-      setTask(t);
-      setIntents(intRes?.items || []);
-      setCheckpoints(cpRes?.items || []);
-      setMemories(memRes?.items || []);
-      setInteractions(iaRes?.items || []);
-      setUsage(uRes || { total_input_tokens: 0, total_output_tokens: 0, items: [] });
+      if (t.status === 'fulfilled') setTask(t.value);
+      if (intRes.status === 'fulfilled') setIntents(intRes.value?.items || []);
+      if (cpRes.status === 'fulfilled') setCheckpoints(cpRes.value?.items || []);
+      if (memRes.status === 'fulfilled') setMemories(memRes.value?.items || []);
+      if (iaRes.status === 'fulfilled') setInteractions(iaRes.value?.items || []);
+      if (uRes.status === 'fulfilled') setUsage(uRes.value || { total_input_tokens: 0, total_output_tokens: 0, items: [] });
+      if (tlRes.status === 'fulfilled') {
+        const td = tlRes.value?.data?.data ?? tlRes.value?.data ?? tlRes.value ?? {};
+        setTimeline(td.items || []);
+        setTimelineError('');
+      } else {
+        setTimelineError('Trace timeline unavailable.');
+      }
+      if (t.status === 'rejected') {
+        setError(t.reason?.message || 'Unable to load task details.');
+      }
     } catch (err) {
       setError(err?.message || 'Unable to load task details.');
     } finally {
@@ -332,19 +346,53 @@ const TaskDetailPage = () => {
       )}
 
       {tab === 'Events & Logs' && (
-        <div className="soc-card divide-y divide-[var(--soc-line)]">
-          {events.length === 0 ? (
-            <p className="p-6 text-center text-xs text-[var(--soc-faint)]">Waiting for execution events...</p>
-          ) : (
-            events.map((ev) => (
-              <div key={ev.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-xs">
-                <div>
-                  <span className="soc-mono font-medium text-[var(--soc-teal)]">{ev.action}</span>
-                  <span className="ml-2 text-[var(--soc-muted)]">{ev.message}</span>
+        <div className="space-y-4">
+          <div className="soc-card divide-y divide-[var(--soc-line)]">
+            {events.length === 0 ? (
+              <p className="p-6 text-center text-xs text-[var(--soc-faint)]">Waiting for execution events...</p>
+            ) : (
+              events.map((ev) => (
+                <div key={ev.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-xs">
+                  <div>
+                    <span className="soc-mono font-medium text-[var(--soc-teal)]">{ev.action}</span>
+                    <span className="ml-2 text-[var(--soc-muted)]">{ev.message}</span>
+                  </div>
+                  <span className="soc-mono shrink-0 text-[10px] text-[var(--soc-faint)]">{ev.actor}</span>
                 </div>
-                <span className="soc-mono shrink-0 text-[10px] text-[var(--soc-faint)]">{ev.actor}</span>
-              </div>
-            ))
+              ))
+            )}
+          </div>
+
+          {!demoMode && (
+            <div className="soc-card p-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--soc-muted)]">
+                Chronological Trace Timeline
+              </h3>
+              {timelineError ? (
+                <p className="mt-2 text-xs text-[var(--soc-sev-critical)]">{timelineError}</p>
+              ) : timeline.length === 0 ? (
+                <p className="mt-2 text-xs text-[var(--soc-faint)]">No persisted trace timeline events yet.</p>
+              ) : (
+                <div className="mt-2 divide-y divide-[var(--soc-line)]">
+                  {timeline.map((ev) => (
+                    <div key={ev.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-xs">
+                      <div>
+                        <span className="soc-mono font-medium text-[var(--soc-teal)]">{ev.action}</span>
+                        <span className="ml-2 text-[var(--soc-muted)]">{ev.message}</span>
+                        {ev.payload?.trace_id && (
+                          <span className="soc-mono ml-2 text-[10px] text-[var(--soc-faint)]">
+                            trace={ev.payload.trace_id}
+                          </span>
+                        )}
+                      </div>
+                      <span className="soc-mono shrink-0 text-[10px] text-[var(--soc-faint)]">
+                        {ev.actor} · {ev.created_at || ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

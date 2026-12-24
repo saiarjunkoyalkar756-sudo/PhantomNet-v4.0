@@ -130,6 +130,47 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Optional: Dedicated PostgreSQL-backed durable worker (enable with --profile worker)
+  worker:
+    profiles: ["worker"]
+    image: phantomnet-community-backend:local
+    build:
+      context: ../..
+      dockerfile: backend_api/gateway_service/Dockerfile
+    command:
+      - python
+      - -m
+      - backend_api.runtime.durable_worker
+      - --poll-interval
+      - ${PHANTOMNET_WORKER_POLL_INTERVAL:-1.0}
+      - --lease-ttl
+      - ${PHANTOMNET_WORKER_LEASE_TTL:-30}
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-phantomnet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-phantomnet}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a 32+ character JWT_SECRET_KEY in .env}
+      PHANTOMNET_GRAPH_BACKEND: ${PHANTOMNET_GRAPH_BACKEND:-postgres}
+      PHANTOMNET_AI_PROVIDER: ${PHANTOMNET_AI_PROVIDER:-}
+      PHANTOMNET_AI_MODEL: ${PHANTOMNET_AI_MODEL:-}
+      PHANTOMNET_AI_API_KEY: ${PHANTOMNET_AI_API_KEY:-}
+      PHANTOMNET_OLLAMA_URL: ${PHANTOMNET_OLLAMA_URL:-http://host.docker.internal:11434}
+      PHANTOMNET_MAX_TASK_DURATION_SEC: ${PHANTOMNET_MAX_TASK_DURATION_SEC:-120}
+      PHANTOMNET_MAX_WORKFLOW_DURATION_SEC: ${PHANTOMNET_MAX_WORKFLOW_DURATION_SEC:-300}
+      PHANTOMNET_MAX_AGENT_TURNS: ${PHANTOMNET_MAX_AGENT_TURNS:-24}
+      PHANTOMNET_MAX_TASK_TOKENS: ${PHANTOMNET_MAX_TASK_TOKENS:-}
+      PHANTOMNET_MAX_TENANT_TOKENS: ${PHANTOMNET_MAX_TENANT_TOKENS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - phantom_internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
   # Optional: Kafka-compatible streaming broker (used by legacy telemetry & agent-command workers)
   redpanda:
     profiles: ["streaming"]
