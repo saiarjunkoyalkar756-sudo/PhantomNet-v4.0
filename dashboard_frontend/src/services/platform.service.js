@@ -217,3 +217,13 @@ export const addInvestigationEntryApi = (investigationId, payload) =>
   api.post(`/platform/investigations/${encodeURIComponent(investigationId)}/entries`, payload);
 export const transitionInvestigationStatusApi = (investigationId, payload) =>
   api.post(`/platform/investigations/${encodeURIComponent(investigationId)}/status`, payload);
+
+// Phase Y: Advanced Knowledge & Memory Maturity
+export const fetchKnowledgeApi = (params = {}) => api.get('/platform/knowledge', { params });
+export const createKnowledgeApi = (payload) => api.post('/platform/knowledge', payload);
+export const supersedeKnowledgeApi = (knowledgeId, payload) =>
+  api.post(`/platform/knowledge/${encodeURIComponent(knowledgeId)}/supersede`, payload);
+export const fetchKnowledgeConflictsApi = () => api.get('/platform/knowledge/conflicts');
+export const fetchInvestigationKnowledgeApi = (investigationId, params = {}) =>
+  api.get(`/platform/knowledge/investigation/${encodeURIComponent(investigationId)}`, { params });
+export const recordInvestigationLessonApi = (payload) => api.post('/platform/knowledge/from-investigation', payload);

@@ -4,6 +4,7 @@ import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
 import { cleanupMemoryApi, compactMemoryApi, deduplicateMemoryApi } from '@/services/platform.service';
 import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
+import StructuredKnowledgePanel from '@/components/platform/StructuredKnowledgePanel';
 
 const KnowledgeMemoryPage = () => {
   const demoMode = useAuthStore((s) => s.demoMode);
@@ -292,6 +293,8 @@ const KnowledgeMemoryPage = () => {
           </article>
         ))}
       </div>
+
+      {!demoMode && <StructuredKnowledgePanel />}
     </div>
   );
 };

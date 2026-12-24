@@ -2540,3 +2540,216 @@ async def transition_investigation_status_route(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase Y: Advanced Knowledge & Memory Maturity
+# ---------------------------------------------------------------------------
+
+
+class KnowledgeCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=256)
+    content: str = Field(..., min_length=1, max_length=8000)
+    knowledge_type: Literal[
+        "verified_fact",
+        "hypothesis",
+        "observation",
+        "lesson_learned",
+        "investigation_summary",
+        "recommendation",
+        "policy_rule",
+        "historical_decision",
+        "superseded",
+    ] = "observation"
+    confidence: float = Field(default=0.7, ge=0.0, le=1.0)
+    verification_status: str | None = Field(default=None, max_length=32)
+    provenance: str = Field(default="operator", max_length=128)
+    subject_key: str = Field(default="", max_length=128)
+    evidence_refs: list[str] = Field(default_factory=list)
+    investigation_id: str | None = Field(default=None, max_length=128)
+    task_id: str | None = Field(default=None, max_length=128)
+    trace_id: str | None = Field(default=None, max_length=128)
+    tags: list[str] = Field(default_factory=list)
+
+
+class KnowledgeSupersedeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=256)
+    content: str = Field(..., min_length=1, max_length=8000)
+    knowledge_type: str | None = Field(default=None, max_length=64)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list)
+    provenance: str = Field(default="operator_revision", max_length=128)
+
+
+class KnowledgeLessonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    investigation_id: str = Field(..., min_length=1, max_length=128)
+    title: str = Field(..., min_length=1, max_length=256)
+    content: str = Field(..., min_length=1, max_length=8000)
+    evidence_refs: list[str] = Field(default_factory=list)
+    trace_id: str | None = Field(default=None, max_length=128)
+
+
+@router.get("/knowledge/conflicts")
+async def list_knowledge_conflicts_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import detect_knowledge_conflicts
+
+    tid = _tenant_uuid(current_user)
+    items = await detect_knowledge_conflicts(db, tenant_id=tid)
+    return success_response(data={"items": items, "count": len(items)})
+
+
+@router.get("/knowledge/investigation/{investigation_id}")
+async def get_investigation_knowledge_route(
+    investigation_id: str,
+    q: str = Query(default="", max_length=256),
+    role_key: str = Query(default="investigation", max_length=64),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import retrieve_knowledge_for_investigation
+
+    tid = _tenant_uuid(current_user)
+    data = await retrieve_knowledge_for_investigation(
+        db,
+        tenant_id=tid,
+        investigation_id=investigation_id,
+        query=q,
+        role_key=role_key,
+        limit=limit,
+    )
+    return success_response(data=data)
+
+
+@router.post("/knowledge/from-investigation", status_code=status.HTTP_201_CREATED)
+async def create_investigation_lesson_route(
+    body: KnowledgeLessonRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import KnowledgeError, record_investigation_lesson
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await record_investigation_lesson(
+            db,
+            tenant_id=tid,
+            investigation_id=body.investigation_id,
+            title=body.title,
+            content=body.content,
+            evidence_refs=body.evidence_refs,
+            trace_id=body.trace_id,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except KnowledgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/knowledge")
+async def search_knowledge_route(
+    q: str = Query(default="", max_length=256),
+    knowledge_type: str | None = Query(default=None, max_length=64),
+    verification_status: str | None = Query(default=None, max_length=32),
+    role_key: str | None = Query(default=None, max_length=64),
+    investigation_id: str | None = Query(default=None, max_length=128),
+    include_superseded: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import search_knowledge_records
+
+    tid = _tenant_uuid(current_user)
+    items = await search_knowledge_records(
+        db,
+        tenant_id=tid,
+        query=q,
+        knowledge_type=knowledge_type,
+        verification_status=verification_status,
+        role_key=role_key,
+        investigation_id=investigation_id,
+        include_superseded=include_superseded,
+        limit=limit,
+    )
+    return success_response(
+        data={
+            "items": items,
+            "retrieval_mode": "hybrid_keyword_tag_recency_confidence_provenance",
+            "semantic_vector_enabled": False,
+        }
+    )
+
+
+@router.post("/knowledge", status_code=status.HTTP_201_CREATED)
+async def create_knowledge_route(
+    body: KnowledgeCreateRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import KnowledgeError, create_knowledge_record
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await create_knowledge_record(
+            db,
+            tenant_id=tid,
+            title=body.title,
+            content=body.content,
+            knowledge_type=body.knowledge_type,
+            confidence=body.confidence,
+            verification_status=body.verification_status,
+            provenance=body.provenance,
+            subject_key=body.subject_key,
+            evidence_refs=body.evidence_refs,
+            investigation_id=body.investigation_id,
+            task_id=body.task_id,
+            trace_id=body.trace_id,
+            tags=body.tags,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except KnowledgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/knowledge/{knowledge_id}/supersede")
+async def supersede_knowledge_route(
+    knowledge_id: str,
+    body: KnowledgeSupersedeRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.knowledge_service import KnowledgeError, supersede_knowledge_record
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await supersede_knowledge_record(
+            db,
+            tenant_id=tid,
+            knowledge_id=knowledge_id,
+            title=body.title,
+            content=body.content,
+            knowledge_type=body.knowledge_type,
+            confidence=body.confidence,
+            evidence_refs=body.evidence_refs,
+            provenance=body.provenance,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KnowledgeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
