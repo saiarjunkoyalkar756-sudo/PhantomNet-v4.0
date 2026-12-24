@@ -16,6 +16,44 @@ STANDARD_APPLICATION_ENDPOINTS = ("/health", "/ready", "/metrics")
 GATEWAY_REQUIRED_DEPENDENCIES = ("database", "kafka", "redis", "neo4j")
 
 
+def resolve_gateway_required_dependencies(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Resolve required dependencies for the Gateway Service /ready probe.
+
+    PostgreSQL (`database`) is always required. Redis is required by default when
+    configured (unless explicitly disabled). Neo4j and Kafka/Redpanda are optional
+    in the PostgreSQL-first community deployment unless explicitly enabled.
+    """
+    import os
+
+    source = os.environ if env is None else env
+    deps: list[str] = ["database"]
+
+    redis_required = source.get("PHANTOMNET_REQUIRE_REDIS", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+    }
+    if redis_required:
+        deps.append("redis")
+
+    kafka_enabled = any(
+        source.get(key, "").strip().lower() in {"1", "true", "yes"}
+        for key in ("PHANTOMNET_ENABLE_KAFKA", "PHANTOMNET_REQUIRE_KAFKA", "KAFKA_REQUIRED")
+    )
+    if kafka_enabled:
+        deps.append("kafka")
+
+    graph_backend = source.get("PHANTOMNET_GRAPH_BACKEND", "postgres").strip().lower()
+    neo4j_enabled = graph_backend == "neo4j" or any(
+        source.get(key, "").strip().lower() in {"1", "true", "yes"}
+        for key in ("PHANTOMNET_ENABLE_NEO4J", "PHANTOMNET_REQUIRE_NEO4J")
+    )
+    if neo4j_enabled:
+        deps.append("neo4j")
+
+    return tuple(deps)
+
+
 @dataclass(frozen=True)
 class ControlPlaneObservabilityContract:
     """One non-secret health/readiness/metrics contract for the self-hosted reference topology."""

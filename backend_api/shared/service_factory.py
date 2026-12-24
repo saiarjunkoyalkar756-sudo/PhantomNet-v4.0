@@ -166,10 +166,10 @@ def create_phantom_service(
 
     @app.get("/metrics", tags=["Infrastructure"], include_in_schema=False)
     async def metrics() -> PlainTextResponse:
-        """Expose bounded process metrics for an internal scraper; no tenant, request body, or secret is emitted."""
+        """Expose bounded HTTP and Phase I4 runtime metrics; no tenant, request body, or secret is emitted."""
         values = app.state.observability
         service_label = name.replace("\\", "\\\\").replace('"', '\\"')
-        body = "\n".join(
+        http_body = "\n".join(
             [
                 "# HELP phantomnet_http_requests_total Total HTTP requests handled by this process.",
                 "# TYPE phantomnet_http_requests_total counter",
@@ -186,7 +186,14 @@ def create_phantom_service(
                 "",
             ]
         )
-        return PlainTextResponse(body, media_type="text/plain; version=0.0.4; charset=utf-8")
+        runtime_body = ""
+        try:
+            from backend_api.runtime.observability import runtime_metrics
+
+            runtime_body = runtime_metrics.render_prometheus()
+        except Exception:
+            runtime_body = ""
+        return PlainTextResponse(http_body + runtime_body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     # Default health check
     @app.get("/health", tags=["Infrastructure"])

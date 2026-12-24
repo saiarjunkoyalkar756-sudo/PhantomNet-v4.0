@@ -130,7 +130,10 @@ from uuid import uuid4  # Import uuid4
 from backend_api.shared.health_monitor import monitor_health  # Import health monitor
 from jose import jwt, JWTError  # Import jwt for token decoding in logout
 
-from backend_api.shared.control_plane_contracts import GATEWAY_REQUIRED_DEPENDENCIES
+from backend_api.shared.control_plane_contracts import (
+    GATEWAY_REQUIRED_DEPENDENCIES,
+    resolve_gateway_required_dependencies,
+)
 from backend_api.shared.service_factory import create_phantom_service
 from backend_api.shared.audit_log import AUDIT_LOG_QUEUE
 # from blockchain_layer.blockchain import BlockchainNotary
@@ -210,7 +213,7 @@ app = create_phantom_service(
     version="1.0.0",
     custom_startup=gateway_startup,
     custom_shutdown=gateway_shutdown,
-    required_dependencies=GATEWAY_REQUIRED_DEPENDENCIES,
+    required_dependencies=resolve_gateway_required_dependencies(),
 )
 
 app.state.limiter = limiter
@@ -322,17 +325,6 @@ async def correlation_id_middleware(request: Request, call_next):
         reset_trace_id(token)
     response.headers["X-Trace-ID"] = trace_id
     return response
-
-
-@app.get("/metrics", include_in_schema=False)
-async def prometheus_metrics():
-    from fastapi.responses import PlainTextResponse
-    from backend_api.runtime.observability import runtime_metrics
-
-    return PlainTextResponse(
-        content=runtime_metrics.render_prometheus(),
-        media_type="text/plain; version=0.0.4; charset=utf-8",
-    )
 
 
 @app.middleware("http")
