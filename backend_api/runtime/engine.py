@@ -48,6 +48,11 @@ class AutonomousEngine:
         async with self._session_factory() as session:
             await self._manager.recover_expired_leases(session, tenant_id=tenant_id)
             task = await self._manager.get_task(session, tenant_id=tenant_id, task_id=task_id)
+            if isinstance((task.checkpoint or {}).get("dag"), dict) and (task.checkpoint or {}).get("dag"):
+                from backend_api.runtime.dag_executor import DagWorkflowExecutor
+
+                dag_exec = DagWorkflowExecutor(self._session_factory, manager=self._manager)
+                return await dag_exec.execute_task(tenant_id=tenant_id, task_id=task_id)
             if task.status in {"pending", "created"}:
                 task = await self._manager.transition_task(
                     session, tenant_id=tenant_id, task_id=task_id, next_status="queued", reason="Engine started task."

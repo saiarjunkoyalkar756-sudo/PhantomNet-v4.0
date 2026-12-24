@@ -1070,6 +1070,168 @@ async def save_workflow_graph(
     return success_response(data={"node_count": len(body.nodes), "edge_count": len(body.edges)})
 
 
+class WorkflowExecuteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(default="Workflow DAG Run", min_length=1, max_length=256)
+    agent_session_id: UUID | None = None
+    failure_policy: Literal["fail_fast", "continue_on_error"] = "fail_fast"
+    run_immediately: bool = False
+    nodes: list[WorkflowNodePayload] | None = Field(default=None, max_length=250)
+    edges: list[WorkflowEdgePayload] | None = Field(default=None, max_length=500)
+
+
+async def _load_tenant_workflow_dicts(
+    db: AsyncSession, tid: UUID
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    nodes = (
+        await db.execute(
+            select(GraphNodeRow).where(
+                GraphNodeRow.tenant_id == tid,
+                GraphNodeRow.graph_scope == WORKFLOW_SCOPE,
+            )
+        )
+    ).scalars().all()
+    edges = (
+        await db.execute(
+            select(GraphEdgeRow).where(
+                GraphEdgeRow.tenant_id == tid,
+                GraphEdgeRow.graph_scope == WORKFLOW_SCOPE,
+            )
+        )
+    ).scalars().all()
+    key_by_id = {n.id: n.node_key for n in nodes}
+    node_dicts = [
+        {
+            "node_key": n.node_key,
+            "node_type": n.node_type,
+            "label": n.label,
+            "attributes": dict(n.attributes or {}),
+        }
+        for n in nodes
+    ]
+    edge_dicts = [
+        {
+            "source_node_key": key_by_id[e.source_node_id],
+            "target_node_key": key_by_id[e.target_node_id],
+            "relation": e.relation,
+            "weight": e.weight,
+        }
+        for e in edges
+        if e.source_node_id in key_by_id and e.target_node_id in key_by_id
+    ]
+    return node_dicts, edge_dicts
+
+
+@router.post("/workflows/validate")
+async def validate_workflow_dag_route(
+    body: WorkflowGraphSave | None = None,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.dag_executor import validate_workflow_dag
+
+    tid = _tenant_uuid(current_user)
+    if body is not None:
+        node_dicts = [n.model_dump() for n in body.nodes]
+        edge_dicts = [e.model_dump() for e in body.edges]
+    else:
+        node_dicts, edge_dicts = await _load_tenant_workflow_dicts(db, tid)
+    result = validate_workflow_dag(node_dicts, edge_dicts)
+    return success_response(data=result.to_dict())
+
+
+@router.post("/workflows/execute", status_code=status.HTTP_202_ACCEPTED)
+async def execute_workflow_dag_route(
+    body: WorkflowExecuteRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.dag_executor import WorkflowValidationError, build_dag_snapshot
+
+    tid = _tenant_uuid(current_user)
+    if body.nodes is not None:
+        node_dicts = [n.model_dump() for n in body.nodes]
+        edge_dicts = [e.model_dump() for e in (body.edges or [])]
+    else:
+        node_dicts, edge_dicts = await _load_tenant_workflow_dicts(db, tid)
+
+    try:
+        dag_snapshot = build_dag_snapshot(
+            node_dicts,
+            edge_dicts,
+            failure_policy=body.failure_policy,
+        )
+    except WorkflowValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(exc), "errors": exc.errors, "cycle_nodes": exc.cycle_nodes},
+        ) from exc
+
+    if body.agent_session_id is not None:
+        sess = (
+            await db.execute(
+                select(AgentSessionRow).where(
+                    AgentSessionRow.tenant_id == tid,
+                    AgentSessionRow.id == body.agent_session_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Agent session not found in tenant.")
+
+    now = datetime.now(timezone.utc)
+    task = TaskSessionRow(
+        id=uuid4(),
+        tenant_id=tid,
+        agent_session_id=body.agent_session_id,
+        title=body.title,
+        priority="medium",
+        status="queued",
+        progress=0,
+        agent_key="dag-executor",
+        summary=f"Queued DAG workflow ({len(dag_snapshot['nodes'])} nodes, {len(dag_snapshot['layers'])} layers).",
+        checkpoint={"dag": dag_snapshot},
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(task)
+    await db.flush()
+    await _event_repo.append_event(
+        db,
+        tenant_id=tid,
+        task_id=task.id,
+        session_id=body.agent_session_id,
+        actor=str(getattr(current_user, "username", "operator")),
+        action="workflow.queued",
+        message=task.summary,
+        payload={
+            "node_count": len(dag_snapshot["nodes"]),
+            "edge_count": len(dag_snapshot["edges"]),
+            "layers": dag_snapshot["layers"],
+            "failure_policy": body.failure_policy,
+        },
+    )
+    await db.commit()
+    await db.refresh(task)
+
+    started_bg = False
+    if body.run_immediately:
+        _task_row, started_bg = await _bg_manager.start_background(
+            tenant_id=tid,
+            task_id=task.id,
+        )
+
+    return success_response(
+        data={
+            "task": _serialize_task(task),
+            "started_background": started_bg,
+            "layers": dag_snapshot["layers"],
+            "failure_policy": body.failure_policy,
+        }
+    )
+
+
 # ---------------------------------------------------------------------------
 # Phase 1: Persistent Lifecycle Controls, Checkpoints & SSE Event Stream
 # ---------------------------------------------------------------------------

@@ -62,14 +62,15 @@ class PlatformManager:
             state_snapshot=dict(state_snapshot),
         )
         session.add(checkpoint)
-        existing_agent_snapshot = (task.checkpoint or {}).get("agent_snapshot")
+        existing_cp = task.checkpoint or {}
         next_checkpoint = {
             "sequence_no": checkpoint.sequence_no,
             "status": task.status,
             **state_snapshot,
         }
-        if existing_agent_snapshot is not None and "agent_snapshot" not in next_checkpoint:
-            next_checkpoint["agent_snapshot"] = existing_agent_snapshot
+        for preserved_key in ("agent_snapshot", "dag", "owner_lease"):
+            if existing_cp.get(preserved_key) is not None and preserved_key not in next_checkpoint:
+                next_checkpoint[preserved_key] = existing_cp[preserved_key]
         task.checkpoint = next_checkpoint
         await session.flush()
         return checkpoint
