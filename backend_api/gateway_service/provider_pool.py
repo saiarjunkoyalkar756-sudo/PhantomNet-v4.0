@@ -310,3 +310,69 @@ class ProviderFailoverPool:
             fallback_reason=fallback_reason,
             attempts=attempts,
         )
+
+
+_SINGLETON_LOCK = threading.Lock()
+_ENV_POOL_SINGLETON: ProviderFailoverPool | None = None
+_ENV_POOL_SIGNATURE: tuple[str, ...] | None = None
+
+
+def build_provider_pool_from_env(
+    env: dict[str, str] | None = None,
+    *,
+    client_factory: Callable[[ProviderProfile], Any] | None = None,
+    use_singleton: bool = False,
+) -> ProviderFailoverPool | None:
+    """Build an ordered `ProviderFailoverPool` from environment configuration.
+
+    Returns `None` when no primary provider is configured (zero network calls,
+    zero fabricated providers). Reuses a process-wide singleton when
+    `use_singleton=True` and the env configuration signature is unchanged.
+    """
+    import os
+
+    global _ENV_POOL_SINGLETON, _ENV_POOL_SIGNATURE
+    source = os.environ if env is None else env
+
+    p_prov = source.get("PHANTOMNET_AI_PROVIDER", "").strip().lower()
+    if not p_prov:
+        return None
+    p_model = source.get("PHANTOMNET_AI_MODEL", "").strip()
+    p_key = source.get("PHANTOMNET_AI_API_KEY", "").strip() or None
+    ollama_url = source.get("PHANTOMNET_OLLAMA_URL", "http://127.0.0.1:11434").strip() or None
+    f_prov = source.get("PHANTOMNET_AI_FALLBACK_PROVIDER", "").strip().lower()
+    f_model = source.get("PHANTOMNET_AI_FALLBACK_MODEL", "").strip()
+    f_key = source.get("PHANTOMNET_AI_FALLBACK_API_KEY", "").strip() or p_key
+
+    profiles = [
+        ProviderProfile(
+            name="primary",
+            provider=p_prov,
+            model=p_model,
+            api_key=p_key,
+            ollama_url=ollama_url,
+        )
+    ]
+    if f_prov and f_prov != p_prov:
+        profiles.append(
+            ProviderProfile(
+                name="fallback",
+                provider=f_prov,
+                model=f_model,
+                api_key=f_key,
+                ollama_url=ollama_url,
+            )
+        )
+
+    sig = (p_prov, p_model, bool(p_key).__str__(), f_prov, f_model, bool(f_key).__str__(), ollama_url or "")
+    if use_singleton and client_factory is None:
+        with _SINGLETON_LOCK:
+            if _ENV_POOL_SINGLETON is not None and _ENV_POOL_SIGNATURE == sig:
+                return _ENV_POOL_SINGLETON
+            pool = ProviderFailoverPool(profiles)
+            _ENV_POOL_SINGLETON = pool
+            _ENV_POOL_SIGNATURE = sig
+            return pool
+
+    return ProviderFailoverPool(profiles, client_factory=client_factory)
+

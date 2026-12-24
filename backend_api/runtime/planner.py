@@ -79,7 +79,14 @@ class AutonomousPlanner:
         event_repo: ExecutionEventRepository | None = None,
     ) -> None:
         self._llm = llm_client or LlmProviderClient()
-        self._provider_pool = provider_pool
+        if provider_pool is not None:
+            self._provider_pool = provider_pool
+        elif llm_client is None:
+            from backend_api.gateway_service.provider_pool import build_provider_pool_from_env
+
+            self._provider_pool = build_provider_pool_from_env(use_singleton=True)
+        else:
+            self._provider_pool = None
         self._events = event_repo or ExecutionEventRepository()
 
     async def plan_next(

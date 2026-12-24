@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Brain, Plus, Search, Trash2 } from 'lucide-react';
 import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
-import { cleanupMemoryApi, deduplicateMemoryApi } from '@/services/platform.service';
+import { cleanupMemoryApi, compactMemoryApi, deduplicateMemoryApi } from '@/services/platform.service';
 import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
 
 const KnowledgeMemoryPage = () => {
@@ -82,6 +82,45 @@ const KnowledgeMemoryPage = () => {
               }}
             >
               Find Duplicates
+            </button>
+            <button
+              type="button"
+              disabled={lifecycleBusy}
+              className="pn-btn-secondary"
+              onClick={async () => {
+                const candidateIds = filtered.map((m) => m.id).filter(Boolean).slice(0, 20);
+                if (candidateIds.length < 2) {
+                  setLifecycleErr('Compaction requires at least 2 visible memory records.');
+                  setLifecycleMsg(null);
+                  return;
+                }
+                if (
+                  !window.confirm(
+                    `Compact ${candidateIds.length} visible memory record(s) into one provenance-preserving summary? Original records will be kept.`
+                  )
+                ) {
+                  return;
+                }
+                setLifecycleBusy(true);
+                setLifecycleErr(null);
+                try {
+                  const res = await compactMemoryApi({
+                    title: `Compacted Summary (${candidateIds.length} records)`,
+                    memory_ids: candidateIds,
+                    delete_sources: false,
+                  });
+                  const data = res?.data?.data ?? res?.data ?? {};
+                  setLifecycleMsg(
+                    `Compacted ${(data.source_ids || candidateIds).length} record(s) into summary ${data.compacted_id || ''} (originals preserved).`
+                  );
+                } catch (err) {
+                  setLifecycleErr(err?.response?.data?.detail || 'Memory compaction failed or is unavailable.');
+                } finally {
+                  setLifecycleBusy(false);
+                }
+              }}
+            >
+              Compact Visible ({filtered.length})
             </button>
             <button
               type="button"
