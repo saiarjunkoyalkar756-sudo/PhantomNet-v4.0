@@ -2,7 +2,7 @@ name: Platform & PostgreSQL 16 Verification
 
 on:
   push:
-    branches: [main, feat/modern-agent-platform]
+    branches: [main, feat/modern-agent-platform, feat/platform-v0.2-polish]
   pull_request:
     branches: [main]
   workflow_dispatch:
