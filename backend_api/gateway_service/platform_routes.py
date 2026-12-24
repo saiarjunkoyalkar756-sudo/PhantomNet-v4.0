@@ -801,6 +801,29 @@ async def list_memory_records(
     )
 
 
+@router.get("/memory/search")
+async def search_memory(
+    q: str = Query(default="", max_length=256),
+    memory_type: MemoryType | None = Query(default=None),
+    scope_tag: str | None = Query(default=None, max_length=64),
+    max_age_days: int | None = Query(default=None, ge=1, le=3650),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Keyword & tag relevance search across tenant memory (not vector/semantic search)."""
+    items = await search_memory_records(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        query=q,
+        memory_type=memory_type,
+        scope_tag=scope_tag,
+        max_age_days=max_age_days,
+        limit=limit,
+    )
+    return success_response(data={"items": items, "match_mode": "keyword_and_tag"})
+
+
 @router.get("/memory/{record_id}")
 async def get_memory_record(
     record_id: UUID,
@@ -841,6 +864,38 @@ async def update_memory_record(
         row.confidence = body.confidence
     await db.flush()
     return success_response(data=_serialize_memory(row))
+
+
+@router.delete("/memory/{record_id}")
+async def delete_memory_record(
+    record_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a tenant-owned memory record with strict tenant isolation."""
+    tid = _tenant_uuid(current_user)
+    row = (
+        await db.execute(
+            select(MemoryRecordRow).where(
+                MemoryRecordRow.id == record_id,
+                MemoryRecordRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Memory record not found.")
+    title = row.title
+    await db.delete(row)
+    await db.flush()
+    await _event_repo.append_event(
+        db,
+        tenant_id=tid,
+        actor=str(getattr(current_user, "username", "operator")),
+        action="memory.deleted",
+        message=f"Deleted memory record '{title}'.",
+        payload={"record_id": str(record_id)},
+    )
+    return success_response(data={"id": str(record_id), "deleted": True})
 
 
 # ---------------------------------------------------------------------------
@@ -1406,29 +1461,6 @@ class InteractionRespondPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     response_text: str = Field(min_length=1, max_length=4000)
-
-
-@router.get("/memory/search")
-async def search_memory(
-    q: str = Query(default="", max_length=256),
-    memory_type: MemoryType | None = Query(default=None),
-    scope_tag: str | None = Query(default=None, max_length=64),
-    max_age_days: int | None = Query(default=None, ge=1, le=3650),
-    limit: int = Query(default=20, ge=1, le=100),
-    current_user: User = Depends(require_capability("alerts:read")),
-    db: AsyncSession = Depends(get_db),
-):
-    """Keyword & tag relevance search across tenant memory (not vector/semantic search)."""
-    items = await search_memory_records(
-        db,
-        tenant_id=_tenant_uuid(current_user),
-        query=q,
-        memory_type=memory_type,
-        scope_tag=scope_tag,
-        max_age_days=max_age_days,
-        limit=limit,
-    )
-    return success_response(data={"items": items, "match_mode": "keyword_and_tag"})
 
 
 @router.get("/usage")

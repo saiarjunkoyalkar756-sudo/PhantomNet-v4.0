@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 from uuid import UUID
 
@@ -36,6 +37,31 @@ class PlannerDecision(BaseModel):
     complete: bool = False
     summary: str = ""
     intents: list[PlannedIntent] = Field(default_factory=list, max_length=20)
+
+
+def compute_open_fingerprint(intents: list[AgentIntentRow]) -> str:
+    """Stable digest of current intent keys and statuses for quiet-mode suppression."""
+    if not intents:
+        return "empty"
+    parts = sorted(f"{i.idempotency_key}:{i.status}:{i.attempts}" for i in intents)
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def validate_plan_dependencies(decision: PlannerDecision, existing_keys: set[str]) -> str | None:
+    """Return an error message if a plan contains duplicate keys, self-deps, or unknown deps."""
+    seen: set[str] = set()
+    for intent in decision.intents:
+        if intent.idempotency_key in seen:
+            return f"Duplicate intent idempotency_key '{intent.idempotency_key}'."
+        seen.add(intent.idempotency_key)
+    known = existing_keys | seen
+    for intent in decision.intents:
+        for dep in intent.depends_on:
+            if dep == intent.idempotency_key:
+                return f"Intent '{intent.idempotency_key}' cannot depend on itself."
+            if dep not in known:
+                return f"Intent '{intent.idempotency_key}' depends on unknown key '{dep}'."
+    return None
 
 
 class AutonomousPlanner:
@@ -101,7 +127,7 @@ class AutonomousPlanner:
             )
         ).scalars().all()
 
-        decision = self._decide(
+        decision, plan_source, plan_provider, plan_model = self._decide_with_source(
             task=task,
             existing=existing,
             existing_keys=existing_keys,
@@ -147,6 +173,15 @@ class AutonomousPlanner:
             )
 
         await session.flush()
+        plan_payload: dict[str, Any] = {
+            "created_count": created,
+            "complete": decision.complete,
+            "plan_source": plan_source,
+        }
+        if plan_provider:
+            plan_payload["provider"] = plan_provider
+        if plan_model:
+            plan_payload["model"] = plan_model
         await self._events.append_event(
             session,
             tenant_id=tenant_id,
@@ -155,7 +190,7 @@ class AutonomousPlanner:
             actor=actor,
             action="planner.plan_created",
             message=decision.summary or f"Planner created {created} new intent(s); complete={decision.complete}.",
-            payload={"created_count": created, "complete": decision.complete},
+            payload=plan_payload,
         )
         return decision
 
@@ -169,11 +204,36 @@ class AutonomousPlanner:
         memories: list[MemoryRecordRow],
         agent_snapshot: dict[str, Any] | None = None,
     ) -> PlannerDecision:
+        decision, _, _, _ = self._decide_with_source(
+            task=task,
+            existing=existing,
+            existing_keys=existing_keys,
+            completed_keys=completed_keys,
+            memories=memories,
+            agent_snapshot=agent_snapshot,
+        )
+        return decision
+
+    def _decide_with_source(
+        self,
+        *,
+        task: TaskSessionRow,
+        existing: list[AgentIntentRow],
+        existing_keys: set[str],
+        completed_keys: set[str],
+        memories: list[MemoryRecordRow],
+        agent_snapshot: dict[str, Any] | None = None,
+    ) -> tuple[PlannerDecision, str, str | None, str | None]:
         if existing and all(i.status == "completed" for i in existing):
-            return PlannerDecision(
-                complete=True,
-                summary=f"All {len(existing)} planned intents completed with persisted outputs.",
-                intents=[],
+            return (
+                PlannerDecision(
+                    complete=True,
+                    summary=f"All {len(existing)} planned intents completed with persisted outputs.",
+                    intents=[],
+                ),
+                "reconcile",
+                None,
+                None,
             )
 
         snap = agent_snapshot or {}
@@ -186,6 +246,7 @@ class AutonomousPlanner:
 
         if not existing and effective_llm.configured:
             memory_context = "\n".join(f"- {m.title}: {m.content[:180]}" for m in memories)
+            safe_memory = wrap_untrusted_log(memory_context, max_chars=2500) if memory_context else "(none)"
             custom_instructions = str(snap.get("system_instructions") or "").strip()
             system_prompt = (
                 f"You are a concise task planner for safe productivity workflows. Return valid JSON only."
@@ -194,7 +255,7 @@ class AutonomousPlanner:
             user_prompt = (
                 f"Objective: {wrap_untrusted_log(task.title, max_chars=500)}\n"
                 f"Details: {wrap_untrusted_log(task.summary, max_chars=1500)}\n"
-                f"Relevant memory:\n{memory_context or '(none)'}\n"
+                f"Relevant memory:\n{safe_memory}\n"
                 "Return JSON: {\"complete\": false, \"summary\": \"...\", \"intents\": ["
                 "{\"idempotency_key\": \"...\", \"intent_type\": \"read_document|extract_requirements|summarize|generate_report\", "
                 "\"title\": \"...\", \"objective\": \"...\", \"priority\": 10, \"depends_on\": [], \"input_payload\": {}}]}"
@@ -206,8 +267,8 @@ class AutonomousPlanner:
             if isinstance(raw, dict):
                 try:
                     parsed = PlannerDecision.model_validate(raw)
-                    if parsed.intents:
-                        return parsed
+                    if parsed.intents and validate_plan_dependencies(parsed, existing_keys) is None:
+                        return parsed, "llm", effective_llm.provider or None, effective_llm.model or None
                 except Exception:
                     pass  # Fall back cleanly to deterministic planner
 
@@ -252,14 +313,24 @@ class AutonomousPlanner:
                     input_payload={"title": task.title},
                 ),
             ]
-            return PlannerDecision(
-                complete=False,
-                summary="Generated 4-step deterministic productivity plan.",
-                intents=[i for i in intents if i.idempotency_key not in existing_keys],
+            return (
+                PlannerDecision(
+                    complete=False,
+                    summary="Generated 4-step deterministic productivity plan (fallback planner).",
+                    intents=[i for i in intents if i.idempotency_key not in existing_keys],
+                ),
+                "deterministic_fallback",
+                None,
+                None,
             )
 
-        return PlannerDecision(
-            complete=False,
-            summary=f"Waiting for remaining intents ({len(completed_keys)}/{len(existing)} completed).",
-            intents=[],
+        return (
+            PlannerDecision(
+                complete=False,
+                summary=f"Waiting for remaining intents ({len(completed_keys)}/{len(existing)} completed).",
+                intents=[],
+            ),
+            "reconcile",
+            None,
+            None,
         )

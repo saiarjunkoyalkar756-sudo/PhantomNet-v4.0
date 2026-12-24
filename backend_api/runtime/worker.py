@@ -205,6 +205,29 @@ class WorkerPool:
             error_text = f"{type(exc).__name__}: {exc}"
 
         async with self._session_factory() as session:
+            lease_row = (
+                await session.execute(
+                    select(WorkerLeaseRow).where(
+                        WorkerLeaseRow.intent_id == intent.id,
+                        WorkerLeaseRow.lease_token == lease_token,
+                        WorkerLeaseRow.tenant_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if lease_row is None:
+                await self._events.append_event(
+                    session,
+                    tenant_id=tenant_id,
+                    task_id=task_id,
+                    level="warn",
+                    actor=worker_id,
+                    action="worker.lease_lost",
+                    message=f"Dropped result for intent '{intent.title}': lease was expired or reassigned.",
+                    payload={"intent_id": str(intent.id)},
+                )
+                await session.commit()
+                return False
+
             row = (
                 await session.execute(
                     select(AgentIntentRow).where(

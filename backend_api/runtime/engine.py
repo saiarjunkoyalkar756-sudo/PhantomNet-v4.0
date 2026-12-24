@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend_api.runtime.graph_sync import sync_task_to_dual_graphs
 from backend_api.runtime.manager import PlatformManager
-from backend_api.runtime.planner import AutonomousPlanner
+from backend_api.runtime.planner import AutonomousPlanner, compute_open_fingerprint
 from backend_api.runtime.worker import WorkerPool
 from backend_api.shared.database import AgentIntentRow, MemoryRecordRow, TaskSessionRow
 
@@ -42,6 +43,7 @@ class AutonomousEngine:
         """Execute a task until completion, failure, pause, cancellation, or budget limit."""
         started = time.monotonic()
         no_progress_rounds = 0
+        last_quiet_fp: str | None = None
 
         async with self._session_factory() as session:
             await self._manager.recover_expired_leases(session, tenant_id=tenant_id)
@@ -76,7 +78,6 @@ class AutonomousEngine:
                 if task.status in {"paused", "cancelled", "completed", "failed", "waiting_for_input"}:
                     return task
 
-                decision = await self._planner.plan_next(session, tenant_id=tenant_id, task=task)
                 intents = (
                     await session.execute(
                         select(AgentIntentRow).where(
@@ -85,23 +86,49 @@ class AutonomousEngine:
                         )
                     )
                 ).scalars().all()
-                await sync_task_to_dual_graphs(session, tenant_id=tenant_id, task=task, intents=list(intents))
+                has_unfinished = any(i.status in {"pending", "claimed"} for i in intents)
+                current_fp = compute_open_fingerprint(list(intents))
+                if intents and has_unfinished and current_fp == last_quiet_fp:
+                    # Quiet mode: skip redundant planner wake-up while work is unchanged in flight
+                    decision = None
+                else:
+                    decision = await self._planner.plan_next(session, tenant_id=tenant_id, task=task)
+                    intents = (
+                        await session.execute(
+                            select(AgentIntentRow).where(
+                                AgentIntentRow.tenant_id == tenant_id,
+                                AgentIntentRow.task_id == task_id,
+                            )
+                        )
+                    ).scalars().all()
+                    last_quiet_fp = compute_open_fingerprint(list(intents))
+                    await sync_task_to_dual_graphs(session, tenant_id=tenant_id, task=task, intents=list(intents))
 
-                if decision.complete:
+                if decision is not None and decision.complete:
                     task.progress = 100
                     task.summary = decision.summary or task.summary
-                    # Persist summary as a reusable session memory record
-                    session.add(
-                        MemoryRecordRow(
-                            tenant_id=tenant_id,
-                            source_session_id=task.agent_session_id,
-                            memory_type="episodic",
-                            title=f"Completed: {task.title[:120]}",
-                            content=decision.summary or f"Completed {len(intents)} intents.",
-                            tags=["runtime", "completed"],
-                            confidence=1.0,
+                    mem_title = f"Completed: {task.title[:120]}"
+                    existing_mem = (
+                        await session.execute(
+                            select(MemoryRecordRow.id).where(
+                                MemoryRecordRow.tenant_id == tenant_id,
+                                MemoryRecordRow.source_session_id == task.agent_session_id,
+                                MemoryRecordRow.title == mem_title,
+                            )
                         )
-                    )
+                    ).scalar_one_or_none()
+                    if existing_mem is None:
+                        session.add(
+                            MemoryRecordRow(
+                                tenant_id=tenant_id,
+                                source_session_id=task.agent_session_id,
+                                memory_type="episodic",
+                                title=mem_title,
+                                content=decision.summary or f"Completed {len(intents)} intents.",
+                                tags=["runtime", "completed"],
+                                confidence=1.0,
+                            )
+                        )
                     task = await self._manager.transition_task(
                         session, tenant_id=tenant_id, task_id=task_id, next_status="completed", reason="All planned intents completed."
                     )
@@ -142,14 +169,23 @@ class AutonomousEngine:
                 await session.commit()
 
             if worked == 0:
-                no_progress_rounds += 1
-                if no_progress_rounds >= self._no_progress_limit:
-                    async with self._session_factory() as session:
-                        task = await self._manager.transition_task(
-                            session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="No-progress limit reached."
-                        )
-                        await session.commit()
-                        return task
+                now_utc = datetime.now(timezone.utc)
+                waiting_backoff = False
+                for i in intents:
+                    if i.status == "pending" and i.next_retry_at is not None:
+                        ra = i.next_retry_at if i.next_retry_at.tzinfo is not None else i.next_retry_at.replace(tzinfo=timezone.utc)
+                        if ra > now_utc:
+                            waiting_backoff = True
+                            break
+                if not waiting_backoff:
+                    no_progress_rounds += 1
+                    if no_progress_rounds >= self._no_progress_limit:
+                        async with self._session_factory() as session:
+                            task = await self._manager.transition_task(
+                                session, tenant_id=tenant_id, task_id=task_id, next_status="failed", reason="No-progress limit reached."
+                            )
+                            await session.commit()
+                            return task
                 await asyncio.sleep(0.05)
             else:
                 no_progress_rounds = 0

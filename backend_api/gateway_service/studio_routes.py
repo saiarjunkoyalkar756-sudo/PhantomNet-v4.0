@@ -8,7 +8,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ from backend_api.shared.database import (
     AgentSessionRow,
     AgentTemplateRow,
     AgentVersionRow,
+    TaskSessionRow,
     User,
     get_db,
 )
@@ -203,6 +204,21 @@ def _serialize_message(row: AgentMessageRow) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _validate_agent_configuration(cfg: dict[str, Any]) -> dict[str, Any]:
+    out = dict(cfg or {})
+    if "temperature" in out and out["temperature"] is not None:
+        temp = float(out["temperature"])
+        if temp < 0.0 or temp > 2.0:
+            raise ValueError("configuration.temperature must be between 0.0 and 2.0.")
+        out["temperature"] = temp
+    if "max_tokens" in out and out["max_tokens"] is not None:
+        mt = int(out["max_tokens"])
+        if mt < 1 or mt > 8192:
+            raise ValueError("configuration.max_tokens must be between 1 and 8192.")
+        out["max_tokens"] = mt
+    return out
+
+
 class AgentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=256)
@@ -214,6 +230,11 @@ class AgentCreate(BaseModel):
     model_name: str | None = Field(default=None, max_length=128)
     configuration: dict[str, Any] = Field(default_factory=dict)
     status: AgentStatus = "active"
+
+    @field_validator("configuration")
+    @classmethod
+    def check_configuration(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return _validate_agent_configuration(value)
 
 
 class AgentUpdate(BaseModel):
@@ -228,6 +249,11 @@ class AgentUpdate(BaseModel):
     configuration: dict[str, Any] | None = None
     status: AgentStatus | None = None
     change_summary: str = Field(default="Updated agent configuration", max_length=512)
+
+    @field_validator("configuration")
+    @classmethod
+    def check_configuration(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if value is None else _validate_agent_configuration(value)
 
 
 class TemplateCreate(BaseModel):
@@ -254,6 +280,8 @@ class ConversationUpdate(BaseModel):
 class MessageCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=16000)
+    client_message_id: str | None = Field(default=None, max_length=128)
+    generate_reply: bool = False
 
 
 class PlaygroundTestRequest(BaseModel):
@@ -538,6 +566,62 @@ async def restore_agent_version(
     return success_response(data=_serialize_agent(agent))
 
 
+@router.get("/agents/{agent_id}/usage")
+async def get_agent_usage(
+    agent_id: UUID,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return real persisted conversation, message, and task counts for an agent."""
+    tid = _tenant_uuid(current_user)
+    agent = (
+        await db.execute(
+            select(AgentDefinitionRow).where(
+                AgentDefinitionRow.id == agent_id,
+                AgentDefinitionRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found.")
+
+    conv_count = (
+        await db.execute(
+            select(func.count(AgentConversationRow.id)).where(
+                AgentConversationRow.tenant_id == tid,
+                AgentConversationRow.agent_id == agent.id,
+            )
+        )
+    ).scalar_one()
+    msg_count = (
+        await db.execute(
+            select(func.count(AgentMessageRow.id))
+            .join(AgentConversationRow, AgentMessageRow.conversation_id == AgentConversationRow.id)
+            .where(
+                AgentConversationRow.tenant_id == tid,
+                AgentConversationRow.agent_id == agent.id,
+            )
+        )
+    ).scalar_one()
+    task_count = (
+        await db.execute(
+            select(func.count(TaskSessionRow.id)).where(
+                TaskSessionRow.tenant_id == tid,
+                TaskSessionRow.agent_key == agent.name,
+            )
+        )
+    ).scalar_one()
+    return success_response(
+        data={
+            "agent_id": str(agent.id),
+            "conversations": int(conv_count),
+            "messages": int(msg_count),
+            "tasks": int(task_count),
+            "current_version": int(agent.current_version),
+        }
+    )
+
+
 # ---------------------------------------------------------------------------
 # Templates
 # ---------------------------------------------------------------------------
@@ -614,7 +698,9 @@ async def create_template(
 @router.get("/conversations")
 async def list_conversations(
     agent_id: UUID | None = Query(default=None),
+    include_archived: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(require_capability("alerts:read")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -622,15 +708,26 @@ async def list_conversations(
     filters = [AgentConversationRow.tenant_id == tid]
     if agent_id is not None:
         filters.append(AgentConversationRow.agent_id == agent_id)
+    if not include_archived:
+        filters.append(AgentConversationRow.status != "archived")
+    total = (await db.execute(select(func.count(AgentConversationRow.id)).where(*filters))).scalar_one()
     rows = (
         await db.execute(
             select(AgentConversationRow)
             .where(*filters)
             .order_by(AgentConversationRow.updated_at.desc())
             .limit(limit)
+            .offset(offset)
         )
     ).scalars().all()
-    return success_response(data={"items": [_serialize_conversation(r) for r in rows]})
+    return success_response(
+        data={
+            "items": [_serialize_conversation(r) for r in rows],
+            "total": int(total),
+            "limit": limit,
+            "offset": offset,
+        }
+    )
 
 
 @router.post("/conversations", status_code=status.HTTP_201_CREATED)
@@ -697,6 +794,7 @@ async def update_conversation(
 async def list_messages(
     conversation_id: UUID,
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(require_capability("alerts:read")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -711,15 +809,117 @@ async def list_messages(
     ).scalar_one_or_none()
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found.")
+    total = (
+        await db.execute(
+            select(func.count(AgentMessageRow.id)).where(
+                AgentMessageRow.tenant_id == tid,
+                AgentMessageRow.conversation_id == conversation_id,
+            )
+        )
+    ).scalar_one()
     rows = (
         await db.execute(
             select(AgentMessageRow)
             .where(AgentMessageRow.tenant_id == tid, AgentMessageRow.conversation_id == conversation_id)
             .order_by(AgentMessageRow.created_at.asc())
             .limit(limit)
+            .offset(offset)
         )
     ).scalars().all()
-    return success_response(data={"items": [_serialize_message(r) for r in rows]})
+    return success_response(
+        data={
+            "items": [_serialize_message(r) for r in rows],
+            "total": int(total),
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+async def _generate_assistant_reply(
+    db: AsyncSession,
+    *,
+    tid: UUID,
+    conv: AgentConversationRow,
+) -> AgentMessageRow:
+    agent = (
+        await db.execute(
+            select(AgentDefinitionRow).where(
+                AgentDefinitionRow.id == conv.agent_id,
+                AgentDefinitionRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    history_rows = (
+        await db.execute(
+            select(AgentMessageRow)
+            .where(AgentMessageRow.tenant_id == tid, AgentMessageRow.conversation_id == conv.id)
+            .order_by(AgentMessageRow.created_at.asc())
+            .limit(20)
+        )
+    ).scalars().all()
+
+    provider_pref = (agent.model_provider if agent else None) or None
+    model_pref = (agent.model_name if agent else None) or None
+    cfg = dict(agent.configuration or {}) if agent else {}
+    temperature = cfg.get("temperature")
+    max_tokens = cfg.get("max_tokens")
+    system_prompt = (
+        f"Agent: {agent.name}\n{agent.system_instructions}"
+        if agent
+        else "You are a helpful general-purpose assistant."
+    )
+    chat_messages = [
+        {
+            "role": "assistant" if r.role == "assistant" else "user",
+            "content": r.content,
+        }
+        for r in history_rows
+        if (r.metadata_json or {}).get("status", "ok") == "ok"
+    ]
+
+    client = LlmProviderClient(provider=provider_pref, model=model_pref)
+    result = client.complete_chat(
+        system_prompt=system_prompt,
+        messages=chat_messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
+    if result.ok and result.text is not None:
+        reply_row = AgentMessageRow(
+            tenant_id=tid,
+            conversation_id=conv.id,
+            role="assistant",
+            content=result.text,
+            metadata_json={
+                "status": "ok",
+                "provider": result.provider,
+                "model": result.model,
+                "latency_ms": result.latency_ms,
+                "usage": result.usage,
+                "agent_version": int(agent.current_version) if agent else None,
+            },
+        )
+    else:
+        reply_row = AgentMessageRow(
+            tenant_id=tid,
+            conversation_id=conv.id,
+            role="assistant",
+            content=result.error_message or "Assistant reply unavailable.",
+            metadata_json={
+                "status": "failed",
+                "error_code": result.error_code or "provider_error",
+                "provider": result.provider,
+                "model": result.model,
+                "latency_ms": result.latency_ms,
+                "usage": None,
+                "agent_version": int(agent.current_version) if agent else None,
+            },
+        )
+    db.add(reply_row)
+    conv.updated_at = datetime.now(timezone.utc)
+    await db.flush()
+    return reply_row
 
 
 @router.post("/conversations/{conversation_id}/messages", status_code=status.HTTP_201_CREATED)
@@ -741,17 +941,83 @@ async def post_message(
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
+    # Prevent duplicate user submissions when client supplies an idempotency key.
+    if body.client_message_id:
+        existing_rows = (
+            await db.execute(
+                select(AgentMessageRow)
+                .where(
+                    AgentMessageRow.tenant_id == tid,
+                    AgentMessageRow.conversation_id == conv.id,
+                    AgentMessageRow.role == "user",
+                )
+                .order_by(AgentMessageRow.created_at.desc())
+                .limit(50)
+            )
+        ).scalars().all()
+        for existing in existing_rows:
+            if (existing.metadata_json or {}).get("client_message_id") == body.client_message_id:
+                return success_response(data=_serialize_message(existing))
+
+    meta: dict[str, Any] = {"status": "ok"}
+    if body.client_message_id:
+        meta["client_message_id"] = body.client_message_id
     msg = AgentMessageRow(
         tenant_id=tid,
         conversation_id=conv.id,
         role="user",
         content=body.content.strip(),
-        metadata_json={},
+        metadata_json=meta,
     )
     db.add(msg)
     conv.updated_at = datetime.now(timezone.utc)
     await db.flush()
-    return success_response(data=_serialize_message(msg))
+
+    if not body.generate_reply:
+        return success_response(data=_serialize_message(msg))
+
+    reply = await _generate_assistant_reply(db, tid=tid, conv=conv)
+    return success_response(
+        data={
+            **_serialize_message(msg),
+            "assistant_message": _serialize_message(reply),
+        }
+    )
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/retry")
+async def retry_message_reply(
+    conversation_id: UUID,
+    message_id: UUID,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retry generating an assistant reply without losing conversation history."""
+    tid = _tenant_uuid(current_user)
+    conv = (
+        await db.execute(
+            select(AgentConversationRow).where(
+                AgentConversationRow.id == conversation_id,
+                AgentConversationRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    target = (
+        await db.execute(
+            select(AgentMessageRow).where(
+                AgentMessageRow.id == message_id,
+                AgentMessageRow.conversation_id == conv.id,
+                AgentMessageRow.tenant_id == tid,
+            )
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="Message not found.")
+
+    reply = await _generate_assistant_reply(db, tid=tid, conv=conv)
+    return success_response(data=_serialize_message(reply))
 
 
 # ---------------------------------------------------------------------------
@@ -777,49 +1043,39 @@ async def playground_test(
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found.")
 
+    cfg = dict(agent.configuration or {})
     client = LlmProviderClient(provider=agent.model_provider or None, model=agent.model_name or None)
-    started = time.monotonic()
-    if not client.configured:
-        return success_response(
-            data={
-                "agent_id": str(agent.id),
-                "provider": client.provider or None,
-                "model": client.model or None,
-                "configured": False,
-                "response": None,
-                "latency_ms": int((time.monotonic() - started) * 1000),
-                "usage": None,
-                "message": "No LLM provider credentials configured on backend. Set PHANTOMNET_AI_PROVIDER and PHANTOMNET_AI_API_KEY (or Ollama URL) to execute live inference.",
-            }
-        )
-
-    raw = client.complete_json(
+    result = client.complete_json_detailed(
         system_prompt=f"Agent: {agent.name}\n{agent.system_instructions}\nReturn JSON: {{\"response\": \"...\"}}",
         user_prompt=wrap_untrusted_log(body.prompt, max_chars=4000),
+        temperature=cfg.get("temperature"),
+        max_tokens=cfg.get("max_tokens"),
     )
-    latency_ms = int((time.monotonic() - started) * 1000)
-    if raw is None:
+    if not result.ok:
         return success_response(
             data={
                 "agent_id": str(agent.id),
-                "provider": client.provider,
-                "model": client.model,
-                "configured": True,
+                "provider": result.provider,
+                "model": result.model,
+                "configured": client.configured,
+                "error_code": result.error_code,
                 "response": None,
-                "latency_ms": latency_ms,
+                "latency_ms": result.latency_ms,
                 "usage": None,
-                "message": "Configured provider call failed or returned invalid JSON.",
+                "message": result.error_message or "Configured provider call failed.",
             }
         )
+    raw = result.data or {}
     return success_response(
         data={
             "agent_id": str(agent.id),
-            "provider": client.provider,
-            "model": client.model,
+            "provider": result.provider,
+            "model": result.model,
             "configured": True,
+            "error_code": None,
             "response": str(raw.get("response", raw)),
-            "latency_ms": latency_ms,
-            "usage": None,  # Never fabricate token counts when adapter does not return them
+            "latency_ms": result.latency_ms,
+            "usage": result.usage,
             "message": "Executed against configured provider.",
         }
     )
