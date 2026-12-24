@@ -246,3 +246,6 @@ export const fetchRuntimeDispatchOverviewApi = () => api.get('/platform/runtime/
 export const dispatchBatchApi = (payload) => api.post('/platform/runtime/dispatch/batch', payload);
 export const aggregateDispatchApi = (parentTaskId) =>
   api.post(`/platform/runtime/dispatch/${parentTaskId}/aggregate`, {});
+
+// Phase AL/AM: Unified Autonomous Intelligence Cycle
+export const runIntelligenceCycleApi = (payload = {}) => api.post('/platform/intelligence/run', payload);

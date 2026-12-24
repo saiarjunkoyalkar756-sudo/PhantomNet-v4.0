@@ -37,6 +37,11 @@ from backend_api.runtime.knowledge_service import (
 )
 from backend_api.runtime.multi_agent import send_agent_message
 from backend_api.runtime.observability import ensure_trace_id, scrub_trace_payload
+from backend_api.runtime.orchestration_contract import (
+    SharedInvestigationContext,
+    evaluate_qa_gate,
+    record_structured_handoff,
+)
 from backend_api.runtime.recovery_service import create_recovery_plan
 from backend_api.shared.database import TaskSessionRow
 from backend_api.shared.execution_event_repository import ExecutionEventRepository
@@ -266,6 +271,42 @@ async def run_autonomous_intelligence_cycle(
     stages.append("evaluation_recorded")
 
     detail = await get_investigation(db, tenant_id=tenant_id, investigation_id=inv_id, include_timeline=True)
+    ctx = SharedInvestigationContext(
+        investigation_id=inv_id,
+        parent_task_id=str(root_task_id),
+        tenant_id=str(tenant_id),
+        scenario_id=scenario["scenario_id"],
+        trace_id=trace_id,
+        evidence_refs=ev_refs,
+        verified_facts=list(detail["verified_facts"]),
+        unverified_hypotheses=list(detail["ai_hypotheses"]),
+        contradictions=conflicts,
+        agent_ownership=["orchestrator", "investigation", "evidence", "quality_assurance", "policy_evaluation"],
+        decision_state="evaluated",
+        approval_state="awaiting_approval",
+        recovery_state=recovery["status"],
+    )
+    await record_structured_handoff(
+        db,
+        ctx=ctx,
+        from_role="evidence",
+        to_role="quality_assurance",
+        handoff_reason="verify_fact_hypothesis_separation",
+        input_refs=ev_refs,
+        output_refs=[inv_id],
+        hop_count=2,
+    )
+    await record_structured_handoff(
+        db,
+        ctx=ctx,
+        from_role="quality_assurance",
+        to_role="policy_evaluation",
+        handoff_reason="escalate_to_human_approval_gate",
+        input_refs=[inv_id],
+        output_refs=[recovery["plan_id"]],
+        hop_count=3,
+    )
+
     reasoning_metrics = evaluate_reasoning_quality(
         facts=detail["verified_facts"],
         hypotheses=detail["ai_hypotheses"],
@@ -274,13 +315,14 @@ async def run_autonomous_intelligence_cycle(
         expected_review_required=expected_review_required,
         recommended_review=True,
     )
+    qa_result = evaluate_qa_gate(ctx=ctx, reasoning_metrics=reasoning_metrics)
 
     await ExecutionEventRepository().append_event(
         db,
         tenant_id=tenant_id,
         actor=actor,
         action="intelligence.cycle_completed",
-        message=f"Completed simulation intelligence cycle for {inv_id} (awaiting human approval)",
+        message=f"Completed simulation intelligence cycle for {inv_id} (qa={qa_result['verdict']}, awaiting human approval)",
         task_id=root_task_id,
         payload=scrub_trace_payload(
             {
@@ -288,6 +330,8 @@ async def run_autonomous_intelligence_cycle(
                 "trace_id": trace_id,
                 "stages_completed": len(stages),
                 "unsupported_conclusions": reasoning_metrics["unsupported_conclusions"],
+                "qa_verdict": qa_result["verdict"],
+                "handoff_count": len(ctx.handoffs),
                 "enforcement_executed": False,
                 "can_self_approve": False,
             }
@@ -309,6 +353,9 @@ async def run_autonomous_intelligence_cycle(
         "stages_completed": stages,
         "missing_evidence": missing_evidence,
         "dispatched_count": dispatch["dispatched_count"],
+        "handoff_count": len(ctx.handoffs),
+        "qa_gate": qa_result,
+        "shared_context": ctx.to_summary(),
         "knowledge_related_count": len(knowledge_ctx["related"]),
         "contradictions_detected": len(conflicts),
         "recovery_plan_id": recovery["plan_id"],
