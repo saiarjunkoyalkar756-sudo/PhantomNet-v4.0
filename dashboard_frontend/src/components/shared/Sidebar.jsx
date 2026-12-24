@@ -38,6 +38,7 @@ const primarySections = [
       { icon: FileSearch, label: 'Findings', to: '/findings' },
       { icon: ShieldCheck, label: 'Decisions', to: '/decisions' },
       { icon: Shield, label: 'Defence Readiness', to: '/defence-readiness' },
+      { icon: ClipboardCheck, label: 'Evaluations', to: '/evaluations' },
       { icon: CheckCircle2, label: 'Approvals', to: '/approvals' },
       { icon: Cpu, label: 'Model Providers', to: '/providers' },
       { icon: Wrench, label: 'Tools', to: '/tools' },

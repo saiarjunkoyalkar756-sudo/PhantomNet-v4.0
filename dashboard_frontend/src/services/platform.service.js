@@ -227,3 +227,8 @@ export const fetchKnowledgeConflictsApi = () => api.get('/platform/knowledge/con
 export const fetchInvestigationKnowledgeApi = (investigationId, params = {}) =>
   api.get(`/platform/knowledge/investigation/${encodeURIComponent(investigationId)}`, { params });
 export const recordInvestigationLessonApi = (payload) => api.post('/platform/knowledge/from-investigation', payload);
+
+// Phase Z: Synthetic Defence Evaluation Dashboard & Integration Contracts
+export const fetchGovernanceEvaluationsApi = (params = {}) => api.get('/platform/governance/evaluations', { params });
+export const runGovernanceEvaluationApi = () => api.post('/platform/governance/evaluations/run', {});
+export const fetchIntegrationContractsApi = () => api.get('/platform/governance/integrations/contracts');
