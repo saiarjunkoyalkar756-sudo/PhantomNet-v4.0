@@ -41,7 +41,7 @@ const KnowledgeMemoryPage = () => {
       <PageTitle
         eyebrow="Knowledge & Memory"
         title="Persistent Memory Records"
-        description="Semantic, episodic, and procedural facts extracted from sessions. Planned to persist in PostgreSQL (with optional pgvector)."
+        description="Semantic, episodic, and procedural records ranked by hybrid keyword, recency, decayed confidence, and provenance (PostgreSQL-backed)."
         actions={
           <button type="button" onClick={() => setShowForm((v) => !v)} className="pn-btn-primary">
             <Plus size={14} /> Add Memory
@@ -157,7 +157,7 @@ const KnowledgeMemoryPage = () => {
                 ))}
               </div>
               <span className="soc-mono text-[10px] text-[var(--soc-faint)]">
-                {rec.source} · {Math.round(rec.confidence * 100)}% · {rec.updatedAt}
+                {rec.epistemic_kind || rec.epistemicKind || (rec.type === 'semantic' ? 'fact' : 'summary')} · {rec.source} · {Math.round((rec.effective_confidence ?? rec.confidence) * 100)}% · {rec.updatedAt}
               </span>
             </div>
           </article>

@@ -1935,3 +1935,94 @@ async def get_budget_summary(
             "limits": budget.to_dict(),
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase J: Memory Lifecycle (Deduplicate, Compact, TTL Cleanup)
+# ---------------------------------------------------------------------------
+
+
+class MemoryCompactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=512)
+    memory_ids: list[UUID] = Field(min_length=2, max_length=50)
+    delete_sources: bool = False
+
+
+class MemoryCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_age_days: int = Field(ge=1, le=3650)
+    dry_run: bool = True
+
+
+@router.post("/memory/deduplicate")
+async def deduplicate_memory_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.memory_service import find_duplicate_memories
+
+    tid = _tenant_uuid(current_user)
+    groups = await find_duplicate_memories(db, tenant_id=tid)
+    return success_response(data={"duplicate_groups": groups, "group_count": len(groups)})
+
+
+@router.post("/memory/compact")
+async def compact_memory_route(
+    body: MemoryCompactRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.memory_service import compact_memories
+
+    tid = _tenant_uuid(current_user)
+    try:
+        result = await compact_memories(
+            db,
+            tenant_id=tid,
+            title=body.title,
+            memory_ids=body.memory_ids,
+            delete_sources=body.delete_sources,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _event_repo.append_event(
+        db,
+        tenant_id=tid,
+        actor=str(getattr(current_user, "username", "operator")),
+        action="memory.compacted",
+        message=f"Compacted {len(result['source_ids'])} memory records into '{body.title}'.",
+        payload=result,
+    )
+    await db.commit()
+    return success_response(data=result)
+
+
+@router.post("/memory/cleanup")
+async def cleanup_memory_route(
+    body: MemoryCleanupRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.memory_service import cleanup_expired_memories
+
+    tid = _tenant_uuid(current_user)
+    result = await cleanup_expired_memories(
+        db,
+        tenant_id=tid,
+        max_age_days=body.max_age_days,
+        dry_run=body.dry_run,
+    )
+    if not body.dry_run and result["deleted_count"] > 0:
+        await _event_repo.append_event(
+            db,
+            tenant_id=tid,
+            actor=str(getattr(current_user, "username", "operator")),
+            action="memory.cleanup",
+            message=f"Purged {result['deleted_count']} expired memory record(s) older than {body.max_age_days} day(s).",
+            payload={"max_age_days": body.max_age_days, "deleted_count": result["deleted_count"]},
+        )
+        await db.commit()
+    return success_response(data=result)

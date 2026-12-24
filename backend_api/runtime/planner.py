@@ -118,14 +118,34 @@ class AutonomousPlanner:
         existing_keys = {i.idempotency_key for i in existing}
         completed_keys = {i.idempotency_key for i in existing if i.status == "completed"}
 
-        memories = (
-            await session.execute(
-                select(MemoryRecordRow)
-                .where(MemoryRecordRow.tenant_id == tenant_id)
-                .order_by(MemoryRecordRow.updated_at.desc())
-                .limit(10)
-            )
-        ).scalars().all()
+        from backend_api.runtime.memory_service import format_untrusted_memory_context, search_memory_records
+
+        ranked_memories = await search_memory_records(
+            session,
+            tenant_id=tenant_id,
+            query=task.title or "",
+            agent_key=getattr(task, "agent_key", None),
+            limit=8,
+        )
+        # Load ORM rows only for the selected ranked IDs (preserving relevance order)
+        selected_ids = [UUID(m["id"]) for m in ranked_memories]
+        memories: list[MemoryRecordRow] = []
+        if selected_ids:
+            fetched = (
+                await session.execute(
+                    select(MemoryRecordRow).where(
+                        MemoryRecordRow.tenant_id == tenant_id,
+                        MemoryRecordRow.id.in_(selected_ids),
+                    )
+                )
+            ).scalars().all()
+            by_id = {str(r.id): r for r in fetched}
+            memories = [by_id[m["id"]] for m in ranked_memories if m["id"] in by_id]
+
+        _wrapped_ctx, memory_ids_used = format_untrusted_memory_context(
+            ranked_memories,
+            max_chars=2400,
+        )
 
         decision, plan_source, plan_provider, plan_model = self._decide_with_source(
             task=task,
@@ -177,6 +197,8 @@ class AutonomousPlanner:
             "created_count": created,
             "complete": decision.complete,
             "plan_source": plan_source,
+            "memory_ids_used": memory_ids_used,
+            "memory_count": len(memory_ids_used),
         }
         if plan_provider:
             plan_payload["provider"] = plan_provider
