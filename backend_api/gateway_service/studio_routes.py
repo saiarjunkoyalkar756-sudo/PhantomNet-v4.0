@@ -878,13 +878,35 @@ async def _generate_assistant_reply(
         if (r.metadata_json or {}).get("status", "ok") == "ok"
     ]
 
-    client = LlmProviderClient(provider=provider_pref, model=model_pref)
-    result = client.complete_chat(
-        system_prompt=system_prompt,
-        messages=chat_messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+    pool_meta: dict[str, Any] = {}
+    env_pool = None
+    if not provider_pref:
+        from backend_api.gateway_service.provider_pool import build_provider_pool_from_env
+
+        env_pool = build_provider_pool_from_env(use_singleton=True)
+
+    if env_pool is not None:
+        pooled = env_pool.execute_chat(
+            system_prompt=system_prompt,
+            messages=chat_messages,
+            temperature=temperature if temperature is not None else 0.2,
+            max_tokens=max_tokens if max_tokens is not None else 512,
+        )
+        result = pooled.result
+        pool_meta = {
+            "profile_used": pooled.profile_used,
+            "fallback_used": pooled.fallback_used,
+            "fallback_reason": pooled.fallback_reason,
+            "attempt_count": len(pooled.attempts),
+        }
+    else:
+        client = LlmProviderClient(provider=provider_pref, model=model_pref)
+        result = client.complete_chat(
+            system_prompt=system_prompt,
+            messages=chat_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
     if result.ok and result.text is not None:
         reply_row = AgentMessageRow(
             tenant_id=tid,
@@ -898,6 +920,7 @@ async def _generate_assistant_reply(
                 "latency_ms": result.latency_ms,
                 "usage": result.usage,
                 "agent_version": int(agent.current_version) if agent else None,
+                **pool_meta,
             },
         )
     else:
@@ -1044,13 +1067,47 @@ async def playground_test(
         raise HTTPException(status_code=404, detail="Agent not found.")
 
     cfg = dict(agent.configuration or {})
+    env_pool = None
+    if not agent.model_provider:
+        from backend_api.gateway_service.provider_pool import build_provider_pool_from_env
+
+        env_pool = build_provider_pool_from_env(use_singleton=True)
+
     client = LlmProviderClient(provider=agent.model_provider or None, model=agent.model_name or None)
-    result = client.complete_json_detailed(
-        system_prompt=f"Agent: {agent.name}\n{agent.system_instructions}\nReturn JSON: {{\"response\": \"...\"}}",
-        user_prompt=wrap_untrusted_log(body.prompt, max_chars=4000),
-        temperature=cfg.get("temperature"),
-        max_tokens=cfg.get("max_tokens"),
-    )
+    if env_pool is not None:
+        import json as _json
+
+        pooled = env_pool.execute_chat(
+            system_prompt=f"Agent: {agent.name}\n{agent.system_instructions}\nReturn JSON: {{\"response\": \"...\"}}",
+            messages=[{"role": "user", "content": wrap_untrusted_log(body.prompt, max_chars=4000)}],
+            temperature=cfg.get("temperature") if cfg.get("temperature") is not None else 0.2,
+            max_tokens=cfg.get("max_tokens") if cfg.get("max_tokens") is not None else 512,
+        )
+        result = pooled.result
+        if result.ok and result.text and result.data is None:
+            try:
+                parsed = _json.loads(result.text)
+                if isinstance(parsed, dict):
+                    from backend_api.gateway_service.llm_client import LlmCallResult
+
+                    result = LlmCallResult(
+                        ok=True,
+                        provider=result.provider,
+                        model=result.model,
+                        text=result.text,
+                        data=parsed,
+                        usage=result.usage,
+                        latency_ms=result.latency_ms,
+                    )
+            except Exception:
+                pass
+    else:
+        result = client.complete_json_detailed(
+            system_prompt=f"Agent: {agent.name}\n{agent.system_instructions}\nReturn JSON: {{\"response\": \"...\"}}",
+            user_prompt=wrap_untrusted_log(body.prompt, max_chars=4000),
+            temperature=cfg.get("temperature"),
+            max_tokens=cfg.get("max_tokens"),
+        )
     if not result.ok:
         return success_response(
             data={

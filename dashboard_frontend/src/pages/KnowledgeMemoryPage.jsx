@@ -7,7 +7,7 @@ import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
 
 const KnowledgeMemoryPage = () => {
   const demoMode = useAuthStore((s) => s.demoMode);
-  const { memoryRecords, addMemoryRecord } = usePlatformStore();
+  const { memoryRecords, addMemoryRecord, syncFromApi } = usePlatformStore();
   const [lifecycleMsg, setLifecycleMsg] = useState(null);
   const [lifecycleErr, setLifecycleErr] = useState(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -113,6 +113,9 @@ const KnowledgeMemoryPage = () => {
                   setLifecycleMsg(
                     `Compacted ${(data.source_ids || candidateIds).length} record(s) into summary ${data.compacted_id || ''} (originals preserved).`
                   );
+                  if (typeof syncFromApi === 'function') {
+                    await syncFromApi();
+                  }
                 } catch (err) {
                   setLifecycleErr(err?.response?.data?.detail || 'Memory compaction failed or is unavailable.');
                 } finally {
