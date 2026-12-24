@@ -2961,3 +2961,39 @@ async def aggregate_dispatch_route(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase AL: Unified Autonomous Intelligence Engine (Simulation-Only)
+# ---------------------------------------------------------------------------
+
+
+class IntelligenceCycleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_key: str | None = Field(default=None, max_length=64)
+    query: str = Field(default="synthetic", max_length=256)
+    expected_review_required: bool = True
+    include_unsupported_hypothesis: bool = False
+
+
+@router.post("/intelligence/run", status_code=status.HTTP_201_CREATED)
+async def run_intelligence_cycle_route(
+    body: IntelligenceCycleRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.intelligence_engine import run_autonomous_intelligence_cycle
+
+    tid = _tenant_uuid(current_user)
+    data = await run_autonomous_intelligence_cycle(
+        db,
+        tenant_id=tid,
+        scenario_key=body.scenario_key,
+        query=body.query,
+        actor=str(getattr(current_user, "username", "operator")),
+        expected_review_required=body.expected_review_required,
+        include_unsupported_hypothesis=body.include_unsupported_hypothesis,
+    )
+    await db.commit()
+    return success_response(data=data)
