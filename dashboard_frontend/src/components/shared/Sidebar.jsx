@@ -27,6 +27,7 @@ const primarySections = [
       { icon: Workflow, label: 'Workflow Builder', to: '/workflows' },
       { icon: Radar, label: 'Traffic Intelligence', to: '/traffic-intelligence' },
       { icon: FileCheck2, label: 'Evidence Explorer', to: '/evidence' },
+      { icon: FileSearch, label: 'Investigations', to: '/investigations' },
       { icon: GitBranch, label: 'Exploration Graph', to: '/exploration-graph' },
       { icon: Brain, label: 'Knowledge & Memory', to: '/memory' },
     ],

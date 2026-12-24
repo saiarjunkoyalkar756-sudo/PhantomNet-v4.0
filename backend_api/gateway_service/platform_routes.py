@@ -2386,3 +2386,157 @@ async def send_multi_agent_message_route(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Phase X: Autonomous Investigation Workspace (Simulation-Only)
+# ---------------------------------------------------------------------------
+
+
+class InvestigationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=256)
+    summary: str = Field(default="", max_length=2000)
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
+    trace_id: str | None = Field(default=None, max_length=128)
+    scenario_id: str | None = Field(default=None, max_length=128)
+    task_id: str | None = Field(default=None, max_length=128)
+    evidence_refs: list[str] = Field(default_factory=list)
+
+
+class InvestigationEntryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["verified_fact", "ai_hypothesis"]
+    statement: str = Field(..., min_length=1, max_length=1500)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    uncertainty: str = Field(default="", max_length=500)
+    evidence_refs: list[str] = Field(default_factory=list)
+    provenance: str = Field(default="analyst", max_length=128)
+
+
+class InvestigationStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["open", "in_review", "awaiting_approval", "closed", "archived"]
+    comment: str = Field(default="", max_length=500)
+
+
+@router.get("/investigations")
+async def list_investigations_route(
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=100, ge=1, le=250),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.investigation import list_investigations
+
+    tid = _tenant_uuid(current_user)
+    items = await list_investigations(db, tenant_id=tid, status_filter=status_filter, limit=limit)
+    return success_response(data={"items": items, "simulation_only": True})
+
+
+@router.post("/investigations", status_code=status.HTTP_201_CREATED)
+async def create_investigation_route(
+    body: InvestigationCreateRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.investigation import InvestigationError, create_investigation
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await create_investigation(
+            db,
+            tenant_id=tid,
+            title=body.title,
+            summary=body.summary,
+            severity=body.severity,
+            trace_id=body.trace_id,
+            scenario_id=body.scenario_id,
+            task_id=body.task_id,
+            evidence_refs=body.evidence_refs,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except InvestigationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.get("/investigations/{investigation_id}")
+async def get_investigation_route(
+    investigation_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.investigation import get_investigation
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await get_investigation(db, tenant_id=tid, investigation_id=investigation_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data=data)
+
+
+@router.post("/investigations/{investigation_id}/entries", status_code=status.HTTP_201_CREATED)
+async def add_investigation_entry_route(
+    investigation_id: str,
+    body: InvestigationEntryRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.investigation import InvestigationError, add_investigation_entry
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await add_investigation_entry(
+            db,
+            tenant_id=tid,
+            investigation_id=investigation_id,
+            kind=body.kind,
+            statement=body.statement,
+            confidence=body.confidence,
+            uncertainty=body.uncertainty,
+            evidence_refs=body.evidence_refs,
+            provenance=body.provenance,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvestigationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)
+
+
+@router.post("/investigations/{investigation_id}/status")
+async def transition_investigation_status_route(
+    investigation_id: str,
+    body: InvestigationStatusRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.investigation import (
+        InvestigationError,
+        transition_investigation_status,
+    )
+
+    tid = _tenant_uuid(current_user)
+    try:
+        data = await transition_investigation_status(
+            db,
+            tenant_id=tid,
+            investigation_id=investigation_id,
+            new_status=body.status,
+            comment=body.comment,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvestigationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return success_response(data=data)

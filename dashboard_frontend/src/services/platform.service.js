@@ -207,3 +207,13 @@ export const cancelMultiAgentDelegationApi = (rootTaskId, payload = {}) =>
   api.post(`/platform/multi-agent/delegations/${rootTaskId}/cancel`, payload);
 export const fetchMultiAgentMessagesApi = (params = {}) => api.get('/platform/multi-agent/messages', { params });
 export const sendMultiAgentMessageApi = (payload) => api.post('/platform/multi-agent/messages', payload);
+
+// Phase X: Autonomous Investigation Workspace
+export const fetchInvestigationsApi = (params = {}) => api.get('/platform/investigations', { params });
+export const createInvestigationApi = (payload) => api.post('/platform/investigations', payload);
+export const fetchInvestigationDetailApi = (investigationId) =>
+  api.get(`/platform/investigations/${encodeURIComponent(investigationId)}`);
+export const addInvestigationEntryApi = (investigationId, payload) =>
+  api.post(`/platform/investigations/${encodeURIComponent(investigationId)}/entries`, payload);
+export const transitionInvestigationStatusApi = (investigationId, payload) =>
+  api.post(`/platform/investigations/${encodeURIComponent(investigationId)}/status`, payload);
