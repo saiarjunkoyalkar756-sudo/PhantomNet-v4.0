@@ -96,8 +96,9 @@ def _normalize_label(value: str, allowed: frozenset[str], fallback: str = "other
 class RuntimeMetrics:
     """In-process thread-safe metrics registry exporting Prometheus text format 0.0.4."""
 
-    def __init__(self) -> None:
+    def __init__(self, shared_state: Any | None = None) -> None:
         self._lock = threading.Lock()
+        self._shared_state = shared_state
         self._tasks_total: dict[str, int] = {}
         self._lease_events_total: dict[str, int] = {}
         self._provider_calls_total: dict[tuple[str, str], int] = {}
@@ -110,15 +111,32 @@ class RuntimeMetrics:
         self._queue_depth: int = 0
         self._active_workers: int = 0
 
+    def attach_shared_state(self, shared_state: Any | None) -> None:
+        with self._lock:
+            self._shared_state = shared_state
+
+    def state_mode(self) -> str:
+        with self._lock:
+            ss = self._shared_state
+        if ss is None:
+            return "process_local_fallback"
+        return str(ss.backend_mode())
+
     def inc_task(self, status: str) -> None:
         label = _normalize_label(status, _ALLOWED_TASK_STATUSES, "failed")
         with self._lock:
             self._tasks_total[label] = self._tasks_total.get(label, 0) + 1
+            ss = self._shared_state
+        if ss is not None:
+            ss.inc_metric("tasks_total", label, 1)
 
     def inc_lease_event(self, event: str) -> None:
         label = _normalize_label(event, _ALLOWED_LEASE_EVENTS, "recovered")
         with self._lock:
             self._lease_events_total[label] = self._lease_events_total.get(label, 0) + 1
+            ss = self._shared_state
+        if ss is not None:
+            ss.inc_metric("lease_events_total", label, 1)
 
     def inc_provider_call(self, provider: str, outcome: str) -> None:
         p = _normalize_label(provider, _ALLOWED_PROVIDERS, "other")
@@ -126,11 +144,17 @@ class RuntimeMetrics:
         with self._lock:
             key = (p, o)
             self._provider_calls_total[key] = self._provider_calls_total.get(key, 0) + 1
+            ss = self._shared_state
+        if ss is not None:
+            ss.inc_metric("provider_calls_total", f"{p}:{o}", 1)
 
     def inc_budget_exhausted(self, reason: str) -> None:
         label = _normalize_label(reason, _ALLOWED_BUDGET_REASONS, "duration")
         with self._lock:
             self._budget_exhausted_total[label] = self._budget_exhausted_total.get(label, 0) + 1
+            ss = self._shared_state
+        if ss is not None:
+            ss.inc_metric("budget_exhausted_total", label, 1)
 
     def observe_dag_execution(self, outcome: str, duration_sec: float) -> None:
         label = _normalize_label(outcome, _ALLOWED_DAG_OUTCOMES, "failed")
@@ -139,6 +163,9 @@ class RuntimeMetrics:
             self._dag_executions_total[label] = self._dag_executions_total.get(label, 0) + 1
             self._dag_duration_sum += dur
             self._dag_duration_count += 1
+            ss = self._shared_state
+        if ss is not None:
+            ss.inc_metric("dag_executions_total", label, 1)
 
     def observe_planner_latency(self, duration_sec: float) -> None:
         dur = max(0.0, float(duration_sec))
@@ -156,23 +183,48 @@ class RuntimeMetrics:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            return {
-                "queue_depth": self._queue_depth,
-                "active_workers": self._active_workers,
-                "tasks_total": dict(self._tasks_total),
-                "lease_events_total": dict(self._lease_events_total),
-                "provider_calls_total": {
-                    f"{p}:{o}": c for (p, o), c in sorted(self._provider_calls_total.items())
-                },
-                "budget_exhausted_total": dict(self._budget_exhausted_total),
-                "dag_executions_total": dict(self._dag_executions_total),
-                "dag_duration_seconds": {
-                    "sum": round(self._dag_duration_sum, 6),
-                    "count": self._dag_duration_count,
-                },
-                "planner_latency_seconds": {
-                    "sum": round(self._planner_latency_sum, 6),
-                    "count": self._planner_latency_count,
+            ss = self._shared_state
+            tasks = dict(self._tasks_total)
+            leases = dict(self._lease_events_total)
+            providers = {f"{p}:{o}": c for (p, o), c in sorted(self._provider_calls_total.items())}
+            budgets = dict(self._budget_exhausted_total)
+            dags = dict(self._dag_executions_total)
+            qd = self._queue_depth
+            aw = self._active_workers
+            d_sum, d_cnt = self._dag_duration_sum, self._dag_duration_count
+            p_sum, p_cnt = self._planner_latency_sum, self._planner_latency_count
+        if ss is not None:
+            shared_tasks = ss.get_metrics("tasks_total")
+            if shared_tasks:
+                tasks = shared_tasks
+            shared_leases = ss.get_metrics("lease_events_total")
+            if shared_leases:
+                leases = shared_leases
+            shared_providers = ss.get_metrics("provider_calls_total")
+            if shared_providers:
+                providers = shared_providers
+            shared_budgets = ss.get_metrics("budget_exhausted_total")
+            if shared_budgets:
+                budgets = shared_budgets
+            shared_dags = ss.get_metrics("dag_executions_total")
+            if shared_dags:
+                dags = shared_dags
+        return {
+            "state_mode": self.state_mode(),
+            "queue_depth": qd,
+            "active_workers": aw,
+            "tasks_total": tasks,
+            "lease_events_total": leases,
+            "provider_calls_total": providers,
+            "budget_exhausted_total": budgets,
+            "dag_executions_total": dags,
+            "dag_duration_seconds": {
+                "sum": round(d_sum, 6),
+                "count": d_cnt,
+            },
+            "planner_latency_seconds": {
+                "sum": round(p_sum, 6),
+                "count": p_cnt,
                 },
             }
 

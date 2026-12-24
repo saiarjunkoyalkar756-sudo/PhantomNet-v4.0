@@ -85,16 +85,64 @@ class ProviderFailoverPool:
         cooldown_sec: float = 30.0,
         client_factory: Callable[[ProviderProfile], Any] | None = None,
         clock: Callable[[], float] | None = None,
+        shared_state: Any | None = None,
     ) -> None:
         self._profiles = list(profiles)
         self._failure_threshold = max(1, int(failure_threshold))
         self._cooldown_sec = max(0.0, float(cooldown_sec))
         self._client_factory = client_factory or self._default_client_factory
         self._clock = clock or time.monotonic
+        self._shared_state = shared_state
         self._lock = threading.Lock()
         self._breakers: dict[str, _CircuitBreakerState] = {
             p.name: _CircuitBreakerState() for p in self._profiles
         }
+
+    def state_mode(self) -> str:
+        if self._shared_state is None:
+            return "process_local_fallback"
+        return str(self._shared_state.backend_mode())
+
+    def _publish_breaker(self, name: str, br: _CircuitBreakerState) -> None:
+        if self._shared_state is None:
+            return
+        opened_epoch = None
+        if br.opened_at is not None:
+            opened_epoch = time.time() - max(0.0, self._clock() - br.opened_at)
+        ttl = max(30, int(self._cooldown_sec * 4) or 120)
+        self._shared_state.set_circuit_state(
+            name,
+            {
+                "state": br.state,
+                "consecutive_failures": br.consecutive_failures,
+                "total_successes": br.total_successes,
+                "total_failures": br.total_failures,
+                "last_error_code": br.last_error_code,
+                "last_error_message": br.last_error_message,
+                "opened_at_epoch": opened_epoch,
+                "updated_at_epoch": time.time(),
+            },
+            ttl_sec=ttl,
+        )
+
+    def _sync_from_shared(self, name: str, br: _CircuitBreakerState) -> None:
+        if self._shared_state is None:
+            return
+        remote = self._shared_state.get_circuit_state(name)
+        if not isinstance(remote, dict):
+            return
+        br.state = str(remote.get("state") or br.state)
+        br.consecutive_failures = int(remote.get("consecutive_failures", br.consecutive_failures))
+        br.total_successes = max(br.total_successes, int(remote.get("total_successes", 0)))
+        br.total_failures = max(br.total_failures, int(remote.get("total_failures", 0)))
+        br.last_error_code = remote.get("last_error_code")
+        br.last_error_message = remote.get("last_error_message")
+        opened_epoch = remote.get("opened_at_epoch")
+        if opened_epoch is not None:
+            elapsed = max(0.0, time.time() - float(opened_epoch))
+            br.opened_at = self._clock() - elapsed
+        else:
+            br.opened_at = None
 
     @staticmethod
     def _default_client_factory(profile: ProviderProfile) -> LlmProviderClient:
@@ -109,11 +157,13 @@ class ProviderFailoverPool:
     def _allow_request(self, name: str) -> tuple[bool, str | None]:
         with self._lock:
             br = self._breakers.setdefault(name, _CircuitBreakerState())
+            self._sync_from_shared(name, br)
             if br.state == "open":
                 elapsed = self._clock() - (br.opened_at or 0.0)
                 if elapsed >= self._cooldown_sec:
                     br.state = "half_open"
                     br.probe_in_flight = True
+                    self._publish_breaker(name, br)
                     return True, None
                 return False, f"circuit_open({br.last_error_code or 'unavailable'})"
             if br.state == "half_open":
@@ -131,6 +181,7 @@ class ProviderFailoverPool:
             br.opened_at = None
             br.probe_in_flight = False
             br.total_successes += 1
+            self._publish_breaker(name, br)
 
     def _record_failure(self, name: str, error_code: str | None, error_message: str | None) -> None:
         safe_msg = scrub_sensitive_text(error_message or "")[:240] or None
@@ -145,6 +196,7 @@ class ProviderFailoverPool:
             if was_half_open or br.consecutive_failures >= self._failure_threshold:
                 br.state = "open"
                 br.opened_at = self._clock()
+            self._publish_breaker(name, br)
 
     def _release_probe(self, name: str) -> None:
         """Clear an in-flight half-open probe flag after a non-retryable error."""

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Phase AH: Disposable PostgreSQL 16 Backup & Restore Verification Drill
+# Phase AJ: Full Alembic-Schema Disposable PostgreSQL 16 Backup & Restore Drill
 # Never accesses existing development or production databases/volumes.
 set -euo pipefail
 
-CN="phantomnet-ah-backup"
-DUMP="/tmp/phantomnet_ah_dump.pgdump"
+CN="phantomnet-aj-backup"
+DUMP="/tmp/phantomnet_aj_full.pgdump"
+REPO="/mnt/c/Users/koyal/Downloads/phantomnet/PhantomNet-v4.0"
 docker rm -f "$CN" >/dev/null 2>&1 || true
 trap 'docker rm -f "$CN" >/dev/null 2>&1 || true' EXIT
 
@@ -12,6 +13,7 @@ docker run -d --rm --name "$CN" \
   -e POSTGRES_DB=phantomnet_src \
   -e POSTGRES_USER=pn_test \
   -e POSTGRES_PASSWORD=pn-ephemeral-pass \
+  -p 127.0.0.1:55433:5432 \
   postgres:16-alpine >/dev/null
 
 for i in $(seq 1 30); do
@@ -21,17 +23,45 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
-echo "STEP=seed_source_db"
+echo "STEP=alembic_upgrade_head"
+docker run --rm --network host \
+  -v "$REPO:/app" \
+  -w /app \
+  -e PYTHONPATH=. \
+  -e ENVIRONMENT=testing \
+  -e DATABASE_URL=postgresql+asyncpg://pn_test:pn-ephemeral-pass@127.0.0.1:55433/phantomnet_src \
+  -e DB_PASSWORD=pn-ephemeral-pass \
+  -e REDIS_URL=redis://127.0.0.1:6379/0 \
+  -e JWT_SECRET_KEY=ci-ephemeral-jwt-secret-key-at-least-32-chars \
+  python:3.12-slim bash -lc '
+    set -euo pipefail
+    pip install --quiet alembic "sqlalchemy[asyncio]" greenlet asyncpg "psycopg[binary]" pydantic pydantic-settings python-dotenv loguru cryptography >/dev/null
+    python -m alembic -c backend_api/alembic.ini upgrade head
+    HEAD=$(python -m alembic -c backend_api/alembic.ini current | awk "{print \$1}")
+    echo "ALEMBIC_HEAD=$HEAD"
+    test "$HEAD" = "a7b8c9d0e1f2"
+  '
+
+echo "STEP=seed_full_schema_two_tenants"
 docker exec -i "$CN" psql -U pn_test -d phantomnet_src <<'SQL'
-CREATE TABLE tenants (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-CREATE TABLE task_sessions (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), title TEXT NOT NULL, status TEXT NOT NULL);
-CREATE TABLE graph_nodes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), graph_scope TEXT NOT NULL, label TEXT NOT NULL, provenance TEXT NOT NULL);
-INSERT INTO tenants VALUES ('t-1', 'Tenant One'), ('t-2', 'Tenant Two');
-INSERT INTO task_sessions VALUES ('tsk-1', 't-1', 'Synthetic investigation', 'completed'), ('tsk-2', 't-2', 'Other tenant task', 'pending');
-INSERT INTO graph_nodes VALUES ('knw-1', 't-1', 'knowledge_meta', 'Verified synthetic fact', 'telemetry_ledger');
+INSERT INTO tenants (id, name, is_active) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'aj-tenant-1', true),
+  ('22222222-2222-2222-2222-222222222222', 'aj-tenant-2', true);
+
+INSERT INTO task_sessions (id, tenant_id, title, priority, status, progress, agent_key, summary, checkpoint, created_at, updated_at) VALUES
+  ('aaaaaaa1-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'AJ T1 Synthetic Investigation', 'high', 'completed', 100, 'investigation', 'ok', '{"trace_id":"trc_aj_1"}'::jsonb, now(), now()),
+  ('aaaaaaa2-2222-2222-2222-222222222222', '22222222-2222-2222-2222-222222222222', 'AJ T2 Isolated Task', 'low', 'pending', 0, 'planner', 'ok', '{"trace_id":"trc_aj_2"}'::jsonb, now(), now());
+
+INSERT INTO graph_nodes (id, tenant_id, graph_scope, node_key, node_type, label, evidence_ids, attributes, created_at, updated_at) VALUES
+  ('bbbbbbb1-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'knowledge_meta', 'knw:aj-1', 'knowledge_record', 'Verified AJ fact', '["ev-aj-1"]'::jsonb, '{"provenance":"telemetry_ledger","knowledge_type":"verified_fact"}'::jsonb, now(), now());
+
+INSERT INTO execution_events (id, tenant_id, task_id, level, actor, action, message, payload, created_at) VALUES
+  ('ccccccc1-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'aaaaaaa1-1111-1111-1111-111111111111', 'info', 'aj-verifier', 'investigation.created', 'Seeded AJ event', '{"trace_id":"trc_aj_1"}'::jsonb, now());
 SQL
 
-echo "STEP=pg_dump"
+SRC_TABLES=$(docker exec "$CN" psql -U pn_test -d phantomnet_src -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+
+echo "STEP=pg_dump_custom"
 docker exec "$CN" pg_dump -U pn_test -Fc phantomnet_src -f "$DUMP"
 
 echo "STEP=create_clean_restore_db"
@@ -40,16 +70,22 @@ docker exec "$CN" createdb -U pn_test phantomnet_restored
 echo "STEP=pg_restore"
 docker exec "$CN" pg_restore -U pn_test -d phantomnet_restored --no-owner "$DUMP"
 
-echo "STEP=verify_integrity_and_tenant_isolation"
-TENANT_COUNT=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM tenants;")
-T1_TASKS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM task_sessions WHERE tenant_id='t-1';")
-T2_TASKS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM task_sessions WHERE tenant_id='t-2';")
-PROVENANCE=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT provenance FROM graph_nodes WHERE id='knw-1';")
+echo "STEP=verify_full_schema_and_data"
+DST_TABLES=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+VER=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT version_num FROM alembic_version;")
+TENANTS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM tenants WHERE name LIKE 'aj-tenant-%';")
+T1_TASKS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM task_sessions WHERE tenant_id='11111111-1111-1111-1111-111111111111';")
+T2_TASKS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM task_sessions WHERE tenant_id='22222222-2222-2222-2222-222222222222';")
+PROV=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT attributes->>'provenance' FROM graph_nodes WHERE node_key='knw:aj-1';")
+EVS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM execution_events WHERE action='investigation.created';")
 
-test "$TENANT_COUNT" = "2"
+test "$SRC_TABLES" = "$DST_TABLES"
+test "$VER" = "a7b8c9d0e1f2"
+test "$TENANTS" = "2"
 test "$T1_TASKS" = "1"
 test "$T2_TASKS" = "1"
-test "$PROVENANCE" = "telemetry_ledger"
+test "$PROV" = "telemetry_ledger"
+test "$EVS" = "1"
 
-echo "TENANTS=$TENANT_COUNT T1_TASKS=$T1_TASKS T2_TASKS=$T2_TASKS PROVENANCE=$PROVENANCE"
-echo "BACKUP_RESTORE_DRILL=PASS"
+echo "SRC_TABLES=$SRC_TABLES DST_TABLES=$DST_TABLES ALEMBIC=$VER TENANTS=$TENANTS T1=$T1_TASKS T2=$T2_TASKS PROV=$PROV EVS=$EVS"
+echo "FULL_SCHEMA_BACKUP_RESTORE=PASS"

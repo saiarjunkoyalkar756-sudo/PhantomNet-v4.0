@@ -14,7 +14,7 @@ PhantomNet is an open-source (MIT), self-hosted, general-purpose autonomous AI a
    - **Phase Y:** `knowledge_service.py` + `memory_service.py` (9 epistemic types, versioning/supersession, contradiction detection, role-scoped retrieval, `<untrusted_memory_data>` wrapper)
    - **Phase AB:** `recovery_service.py` (simulation-only recovery plans, human approval gate, mandatory verification evidence)
    - **Phase AC:** `autonomous_dispatch.py` (idempotent batch dispatch, `at_least_once_idempotent` semantics, durable `WorkerLeaseRow` visibility, parent-result aggregation)
-   - **Phase AH:** `shared_state.py` (optional Redis-backed metrics & circuit breaker adapter with TTLs and graceful process-local fallback)
+   - **Phase AH/AJ:** `shared_state.py` wired into `RuntimeMetrics` (`observability.py`) and `ProviderFailoverPool` (`provider_pool.py`) for optional Redis multi-process metrics & circuit breaker sharing with TTLs and graceful `process_local_fallback`.
 4. **Governance & Evaluation (`backend_api/governance/`):**
    - Synthetic scenario orchestrator (`scenario_service.py`), simulation ledger (`simulator.py`), evaluation framework (`evaluation.py`), versioned integration contracts (`integration_contracts.py` enforcing `enforcement_enabled=False`).
 5. **Frontend (`dashboard_frontend/src/`):** React 19 + Vite 7 + Tailwind CSS + Lucide React 1.x + React Flow + D3 across `/overview`, `/workspace`, `/tasks`, `/agent-management`, `/multi-agent`, `/workflows`, `/traffic-intelligence`, `/evidence`, `/investigations`, `/exploration-graph`, `/memory`, `/findings`, `/decisions`, `/defence-readiness`, `/evaluations`, `/approvals`, `/providers`, `/tools`, `/activity`, and `/settings`.
