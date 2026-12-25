@@ -135,6 +135,8 @@ def parse_replay_records(
                     ts = _safe_str(raw_ts, _now_iso(), 64)
                 meta = _scrub_metadata({
                     "connection_state": rec.get("conn_state"),
+                    "service": rec.get("service"),
+                    "dest_port": rec.get("id.resp_p"),
                     "duration": rec.get("duration"),
                     "bytes_sent": rec.get("orig_bytes"),
                     "bytes_received": rec.get("resp_bytes"),
@@ -168,6 +170,9 @@ def parse_replay_records(
                     "firewall_action": rec.get("action"),
                     "dest_port": rec.get("dst_port") or rec.get("dport"),
                     "src_port": rec.get("src_port") or rec.get("sport"),
+                    "outcome": rec.get("outcome"),
+                    "account_token": rec.get("account_token"),
+                    "note": rec.get("note"),
                 })
                 category = "connection"
 

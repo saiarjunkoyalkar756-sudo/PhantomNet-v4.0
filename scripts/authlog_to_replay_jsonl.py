@@ -14,7 +14,10 @@ Safety guarantees:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +29,25 @@ _SSH_EVENT_RE = re.compile(
     r"(?P<msg>.+)$"
 )
 _IP_PORT_RE = re.compile(r"\bfrom\s+(?P<ip>[0-9a-fA-F.:]+)(?:\s+port\s+(?P<port>\d+))?")
+_USER_RE = re.compile(
+    r"(?:for\s+(?:invalid\s+user\s+)?|user\s+)(?P<user>[^\s]+)\s+from\s+",
+    re.IGNORECASE,
+)
+
+
+def compute_account_token(username: str, *, hmac_key: str | None = None) -> str | None:
+    """Return a truncated HMAC-SHA256 token for a username, or None if no secret key is configured.
+
+    Never returns the plaintext username and never uses a plain/unkeyed hash.
+    """
+    cleaned = (username or "").strip().lower()
+    if not cleaned:
+        return None
+    secret = (hmac_key if hmac_key is not None else os.getenv("PHANTOMNET_ACCOUNT_TOKEN_HMAC_KEY", "")).strip()
+    if not secret:
+        return None
+    digest = hmac.new(secret.encode("utf-8"), cleaned.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"acct-{digest[:16]}"
 
 
 def _normalize_ts(raw: str) -> str:
@@ -39,7 +61,7 @@ def _normalize_ts(raw: str) -> str:
         return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def parse_auth_log_line(line: str) -> dict[str, Any] | None:
+def parse_auth_log_line(line: str, *, hmac_key: str | None = None) -> dict[str, Any] | None:
     """Convert one sshd auth.log line into a sanitized firewall/flow replay dict."""
     m = _SSH_EVENT_RE.match(line.strip())
     if not m:
@@ -62,7 +84,7 @@ def parse_auth_log_line(line: str) -> dict[str, Any] | None:
     else:
         return None
 
-    return {
+    record: dict[str, Any] = {
         "timestamp": _normalize_ts(m.group("ts")),
         "action": action,
         "src_ip": ip_match.group("ip"),
@@ -72,16 +94,27 @@ def parse_auth_log_line(line: str) -> dict[str, Any] | None:
         "src_port": int(ip_match.group("port")) if ip_match.group("port") else None,
         "outcome": outcome,
     }
+    user_match = _USER_RE.search(msg)
+    if user_match:
+        token = compute_account_token(user_match.group("user"), hmac_key=hmac_key)
+        if token is not None:
+            record["account_token"] = token
+    return record
 
 
-def convert_auth_log(path: Path, *, max_records: int = 200) -> list[dict[str, Any]]:
+def convert_auth_log(
+    path: Path,
+    *,
+    max_records: int = 200,
+    hmac_key: str | None = None,
+) -> list[dict[str, Any]]:
     """Read up to `max_records` sanitized sshd events from `path`."""
     if not path.exists():
         return []
     out: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            rec = parse_auth_log_line(line)
+            rec = parse_auth_log_line(line, hmac_key=hmac_key)
             if rec is not None:
                 out.append(rec)
     return out[-max(1, min(max_records, 200)):]
