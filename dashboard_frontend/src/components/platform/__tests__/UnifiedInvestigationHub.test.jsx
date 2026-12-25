@@ -14,6 +14,10 @@ const fetchV13LifecycleApi = vi.fn(() =>
 const transitionV13LifecycleApi = vi.fn();
 const fetchV14CopilotApi = vi.fn(() => Promise.resolve({ data: { data: null } }));
 const recordV14CopilotDecisionApi = vi.fn();
+const fetchV15OrchestrationApi = vi.fn(() =>
+  Promise.resolve({ data: { data: { prioritized_queue: [], lifecycle_distribution: {} } } }),
+);
+const fetchV15IntelligenceMemoryApi = vi.fn(() => Promise.resolve({ data: { data: { items: [] } } }));
 
 vi.mock('@/services/platform.service', () => ({
   fetchV06ReportsApi: (...a) => fetchV06ReportsApi(...a),
@@ -25,6 +29,8 @@ vi.mock('@/services/platform.service', () => ({
   transitionV13LifecycleApi: (...a) => transitionV13LifecycleApi(...a),
   fetchV14CopilotApi: (...a) => fetchV14CopilotApi(...a),
   recordV14CopilotDecisionApi: (...a) => recordV14CopilotDecisionApi(...a),
+  fetchV15OrchestrationApi: (...a) => fetchV15OrchestrationApi(...a),
+  fetchV15IntelligenceMemoryApi: (...a) => fetchV15IntelligenceMemoryApi(...a),
 }));
 
 const renderHub = () =>

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import AnalystCopilotPanel from '@/components/platform/AnalystCopilotPanel';
 import AnalystReviewNotes from '@/components/platform/AnalystReviewNotes';
+import OrchestrationMemoryPanel from '@/components/platform/OrchestrationMemoryPanel';
 import ReportLifecyclePanel from '@/components/platform/ReportLifecyclePanel';
 import {
   fetchV05ReportsApi,
@@ -503,6 +504,22 @@ export default function UnifiedInvestigationHub() {
                 </div>
               )}
 
+              <OrchestrationMemoryPanel
+                reportId={selected.report_id}
+                onSelectReport={(rid) => {
+                  const match = reports.find((r) => r.report_id === rid);
+                  setSelectedId(rid);
+                  setEvidencePage(0);
+                  setSearchParams(
+                    mergeInvestigationSearchParams(searchParams, {
+                      reportId: rid,
+                      investigationId: match?.investigation_id || '',
+                      source: 'investigations',
+                    }),
+                    { replace: false },
+                  );
+                }}
+              />
               <AnalystCopilotPanel reportId={selected.report_id} />
               <ReportLifecyclePanel reportId={selected.report_id} />
               <AnalystReviewNotes reportId={selected.report_id} />

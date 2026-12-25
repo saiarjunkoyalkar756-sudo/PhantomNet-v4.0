@@ -442,8 +442,63 @@ async def replay_offline_logs_route(
     current_user: User = Depends(require_capability("cases:write")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Import exported JSON log records (read-only offline replay; zero live sniffing/blocking)."""
+    """Import exported JSON log records or raw multi-source lines (read-only offline replay; zero live sniffing/blocking)."""
+    import os
     from backend_api.traffic_intel.log_replay import parse_replay_records
+    from backend_api.traffic_intel.unified_pipeline import ingest_unified_offline_lines
+
+    tid = _tenant_uuid(current_user)
+    actor = str(getattr(current_user, "username", "operator"))
+
+    if "lines_by_source" in body:
+        lbs = body.get("lines_by_source")
+        if not isinstance(lbs, dict) or not any(isinstance(v, list) and v for v in lbs.values()):
+            raise HTTPException(status_code=422, detail="'lines_by_source' must be a non-empty mapping of source to line arrays.")
+        hmac_key = os.getenv("PHANTOMNET_ACCOUNT_TOKEN_HMAC_KEY") or None
+        parsed = ingest_unified_offline_lines(lbs, tenant_id=tid, hmac_key=hmac_key)
+        from backend_api.traffic_intel.models import SyntheticTrafficEventInput
+
+        input_events = [
+            SyntheticTrafficEventInput(
+                event_id=ev.event_id,
+                timestamp=ev.timestamp,
+                source_id=ev.source_id,
+                destination_id=ev.destination_id,
+                protocol_label=ev.protocol_label,
+                event_category=ev.event_category,
+                direction=ev.direction,
+                metadata=dict(ev.metadata or {}),
+                is_synthetic=True,
+                provenance=ev.provenance,
+                scenario=ev.scenario,
+            )
+            for ev in parsed["events"]
+        ]
+        ingested = []
+        if input_events:
+            ingested = await ingest_synthetic_events(
+                db,
+                tenant_id=tid,
+                raw_events=input_events,
+                actor=actor,
+            )
+            await db.commit()
+        return success_response(
+            data={
+                "mode": "offline_unified_raw_replay",
+                "schema_version": parsed["schema_version"],
+                "enforcement_enabled": False,
+                "enforcement_executed": False,
+                "is_simulated": True,
+                "accepted_count": len(ingested),
+                "deduplicated_count": parsed["deduplicated_count"],
+                "rejected_count": parsed["skipped_count"],
+                "skipped_count": parsed["skipped_count"],
+                "source_counts": parsed["source_counts"],
+                "password_spraying_pseudonymization": parsed["password_spraying_pseudonymization"],
+                "rejected": [],
+            }
+        )
 
     raw_records = body.get("records")
     if not isinstance(raw_records, list) or not raw_records:
@@ -461,9 +516,9 @@ async def replay_offline_logs_route(
     if accepted:
         ingested = await ingest_synthetic_events(
             db,
-            tenant_id=_tenant_uuid(current_user),
+            tenant_id=tid,
             raw_events=accepted,
-            actor=str(getattr(current_user, "username", "operator")),
+            actor=actor,
         )
         await db.commit()
     return success_response(

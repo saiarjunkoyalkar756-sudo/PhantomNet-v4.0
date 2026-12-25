@@ -312,3 +312,7 @@ export const fetchV14CopilotApi = (reportId) =>
   api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/copilot`);
 export const recordV14CopilotDecisionApi = (reportId, payload) =>
   api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/copilot/decisions`, payload);
+export const fetchV15OrchestrationApi = (params = {}) =>
+  api.get('/platform/traffic-intelligence/v06/orchestration', { params });
+export const fetchV15IntelligenceMemoryApi = (reportId, params = {}) =>
+  api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/memory`, { params });
