@@ -664,3 +664,56 @@ async def list_unified_core_runs_route(
             "is_simulated": True,
         }
     )
+
+
+@router.post("/v05/investigate", status_code=status.HTTP_201_CREATED)
+async def run_v05_investigation_route(
+    use_llm: bool = Query(default=False),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run the V0.5 Advanced Threat Intelligence & Investigation Engine over tenant events."""
+    from backend_api.runtime.v05_investigation_engine import run_v05_investigation
+    from backend_api.traffic_intel.store import load_all_tenant_events
+
+    tid = _tenant_uuid(current_user)
+    events = await load_all_tenant_events(db, tenant_id=tid)
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
+    report = await run_v05_investigation(db, tenant_id=tid, events=events, actor=actor, use_llm=use_llm)
+    return success_response(data=report)
+
+
+@router.get("/v05/reports")
+async def list_v05_reports_route(
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """List persisted V0.5 investigation reports for the authenticated tenant."""
+    from backend_api.runtime.v05_investigation_engine import list_v05_reports
+
+    items = await list_v05_reports(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(
+        data={
+            "items": items,
+            "total": len(items),
+            "enforcement_enabled": False,
+            "enforcement_executed": False,
+            "is_simulated": True,
+        }
+    )
+
+
+@router.get("/v05/reports/{report_id}")
+async def get_v05_report_route(
+    report_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch a single tenant-scoped V0.5 investigation report."""
+    from backend_api.runtime.v05_investigation_engine import get_v05_report
+
+    report = await get_v05_report(db, tenant_id=_tenant_uuid(current_user), report_id=report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="V0.5 investigation report not found for this tenant.")
+    return success_response(data=report)

@@ -288,3 +288,9 @@ export const runDefenceCoreApi = ({ useLlm = false } = {}) =>
   api.post(`/platform/traffic-intelligence/core/analyze?use_llm=${useLlm ? 'true' : 'false'}`, {});
 export const fetchDefenceCoreRunsApi = (params = {}) =>
   api.get('/platform/traffic-intelligence/core/runs', { params });
+
+// V0.5: Advanced Threat Intelligence & Investigation Engine (Simulation-Only)
+export const runV05InvestigationApi = ({ useLlm = false } = {}) =>
+  api.post(`/platform/traffic-intelligence/v05/investigate?use_llm=${useLlm ? 'true' : 'false'}`, {});
+export const fetchV05ReportsApi = (params = {}) =>
+  api.get('/platform/traffic-intelligence/v05/reports', { params });

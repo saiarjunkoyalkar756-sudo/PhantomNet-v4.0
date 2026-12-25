@@ -14,6 +14,7 @@ import {
 import AIDefenceEnginePanel from '../components/platform/AIDefenceEnginePanel';
 import DefenceCorePanel from '../components/platform/DefenceCorePanel';
 import SshIncidentsPanel from '../components/platform/SshIncidentsPanel';
+import V05InvestigationPanel from '../components/platform/V05InvestigationPanel';
 import {
   evaluateDetectionsApi,
   fetchDefenceOverviewApi,
@@ -286,6 +287,7 @@ const DefenceReadinessPage = () => {
               </div>
             ))}
           </div>
+          <V05InvestigationPanel />
           <DefenceCorePanel />
           <AIDefenceEnginePanel />
           <SshIncidentsPanel />
