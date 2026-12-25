@@ -7,7 +7,7 @@ import inspect
 from datetime import datetime, timezone
 import os
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -171,7 +171,7 @@ class GovernedContainmentService:
                 .limit(1)
             )
             record = append_record(
-                record_id=f"containment:{payload.get('request_id', 'event')}:{datetime.now(timezone.utc).timestamp()}",
+                record_id=f"containment:{payload.get('request_id', 'event')}:{datetime.now(timezone.utc).timestamp()}:{uuid4().hex[:8]}",
                 actor_id=actor_id,
                 action=action,
                 payload=payload,
