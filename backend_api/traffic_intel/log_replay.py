@@ -156,6 +156,8 @@ def parse_replay_records(
                 meta = _scrub_metadata({
                     "http_method": rec.get("request_method") or rec.get("method"),
                     "http_status": rec.get("status"),
+                    "request_path": rec.get("request_uri") or rec.get("path") or rec.get("uri"),
+                    "bytes_sent": rec.get("bytes_sent") or rec.get("orig_bytes"),
                     "bytes_received": rec.get("body_bytes_sent"),
                     "duration": rec.get("request_time"),
                 })

@@ -79,8 +79,16 @@
 ## Stage 4 — Read-Only Monitoring (Pending)
 - Continuous Zeek, Suricata, auth, web, firewall ingestion; restarts, duplicates, lag, dropped events, sensor health, shadow mode. *(Blocked on written authorization listing systems that may be monitored.)*
 
-## Stage 5 — Detection Expansion (Pending)
-- Web exploitation, scanning, data exfiltration, attack-chain correlation.
+## Stage 5 — Detection Expansion (Offline Synthetic Complete — Independent Held-Out Sets Pending)
+- Created `backend_api/traffic_intel/intrusion_detectors.py` (`DETECTOR_VERSION = "intrusion-detectors-v1.0.0"`, `ai_model_used=False`, `enforcement_enabled=False`, `enforcement_executed=False`, `is_simulated=True`):
+  1. `detect_web_exploitation()` — suspicious URI indicator patterns & HTTP `4xx`/`5xx` bursts (`web_probe_min_errors=5`, `web_probe_window_seconds=120`).
+  2. `detect_port_scanning()` — distinct destination ports per source (`scan_min_distinct_ports=8`, `scan_window_seconds=120`).
+  3. `detect_unusual_outbound_transfer()` — outbound byte volume (`exfil_bytes_threshold=50_000_000`, `exfil_window_seconds=300`).
+  4. `correlate_attack_chains()` — multi-stage correlation across SSH, web, scan, and exfil findings (`chain_window_seconds=1800`, `chain_min_distinct_stages=2`).
+- Extended `backend_api/traffic_intel/log_replay.py` nginx mapping to retain `request_path` and `bytes_sent` (still passed through `_scrub_metadata()`).
+- Created `tests/test_stage5_detection_expansion.py` (attack & benign tests for all 4 detectors) and verified:
+  - `pytest -vv tests/test_stage5_detection_expansion.py tests/test_log_replay.py tests/test_ssh_detection_phase2.py` -> **`12 passed in 0.69s` (exit `0`)**.
+- **Limitation:** Independently written held-out sets for web exploitation, scanning, exfiltration, and attack chains are still pending from the owner.
 
 ## Stage 6 — Lab Containment (Pending)
 - Isolated lab temporary IP block with approval, allowlist, expiry, rollback, kill switch. *(Blocked on written approval.)*
