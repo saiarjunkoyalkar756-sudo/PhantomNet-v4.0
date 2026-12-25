@@ -88,6 +88,8 @@
 - Extended `backend_api/traffic_intel/log_replay.py` nginx mapping to retain `request_path` and `bytes_sent` (still passed through `_scrub_metadata()`).
 - Created `tests/test_stage5_detection_expansion.py` (attack & benign tests for all 4 detectors) and verified:
   - `pytest -vv tests/test_stage5_detection_expansion.py tests/test_log_replay.py tests/test_ssh_detection_phase2.py` -> **`12 passed in 0.69s` (exit `0`)**.
+- Wired `POST /api/platform/traffic-intelligence/intrusion/analyze` in `backend_api/gateway_service/traffic_intel_routes.py` and verified:
+  - `pytest -vv tests/test_stage5_intrusion_api.py tests/test_stage2_product_path_api.py` -> **`2 passed, 2 warnings in 4.04s` (exit `0`)**.
 - **Limitation:** Independently written held-out sets for web exploitation, scanning, exfiltration, and attack chains are still pending from the owner.
 
 ## Stage 6 — Lab Containment (Pending)

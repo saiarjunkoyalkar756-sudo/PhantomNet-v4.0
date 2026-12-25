@@ -612,3 +612,17 @@ async def get_ssh_incident_audit_route(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return success_response(data=data)
+
+
+@router.post("/intrusion/analyze")
+async def analyze_intrusion_chains_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run deterministic Stage 5 detectors (SSH, web, scan, exfil, attack chains) over tenant events."""
+    from backend_api.traffic_intel.intrusion_detectors import correlate_attack_chains
+    from backend_api.traffic_intel.store import load_all_tenant_events
+
+    events = await load_all_tenant_events(db, tenant_id=_tenant_uuid(current_user))
+    result = correlate_attack_chains(events)
+    return success_response(data=result)
