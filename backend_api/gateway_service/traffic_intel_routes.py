@@ -822,6 +822,36 @@ async def create_v12_analyst_note_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return success_response(data=record)
+@router.get("/v06/orchestration")
+async def get_v15_orchestration_route(
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return prioritized unified investigation queue and lifecycle distribution."""
+    from backend_api.runtime.v06_decision_quality import get_orchestration_overview
+
+    data = await get_orchestration_overview(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(data=data)
+
+
+@router.get("/v06/reports/{report_id}/memory")
+async def get_v15_intelligence_memory_route(
+    report_id: str,
+    limit: int = Query(default=5, ge=1, le=20),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return tenant-scoped historical intelligence memory matches (never treated as current fact)."""
+    from backend_api.runtime.v06_decision_quality import build_intelligence_memory_matches
+
+    try:
+        items = await build_intelligence_memory_matches(
+            db, tenant_id=_tenant_uuid(current_user), report_id=report_id, limit=limit
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data={"items": items, "total": len(items), "historical_only": True, "is_current_fact": False})
 
 
 @router.get("/v06/reports/{report_id}/lifecycle")
@@ -919,3 +949,35 @@ async def post_v14_copilot_decision_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return success_response(data=record)
+
+
+@router.get("/v06/orchestration")
+async def get_v15_orchestration_route(
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return prioritized unified investigation queue and lifecycle distribution."""
+    from backend_api.runtime.v06_decision_quality import get_orchestration_overview
+
+    data = await get_orchestration_overview(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(data=data)
+
+
+@router.get("/v06/reports/{report_id}/memory")
+async def get_v15_intelligence_memory_route(
+    report_id: str,
+    limit: int = Query(default=5, ge=1, le=20),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return tenant-scoped historical intelligence memory matches (never treated as current fact)."""
+    from backend_api.runtime.v06_decision_quality import build_intelligence_memory_matches
+
+    try:
+        items = await build_intelligence_memory_matches(
+            db, tenant_id=_tenant_uuid(current_user), report_id=report_id, limit=limit
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data={"items": items, "total": len(items), "historical_only": True, "is_current_fact": False})

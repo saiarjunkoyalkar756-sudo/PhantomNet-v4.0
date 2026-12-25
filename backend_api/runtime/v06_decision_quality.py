@@ -927,6 +927,107 @@ async def record_analyst_note(
     )
     await db.commit()
     return payload
+async def build_intelligence_memory_matches(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Return prior tenant-scoped reports matching provenance/outcome (never treated as current fact)."""
+    current = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if current is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    cur_sources = set((current.get("evidence_intelligence") or {}).get("sources") or [])
+    cur_sev = (current.get("risk_intelligence") or {}).get("severity")
+
+    prior = await list_v06_reports(db, tenant_id=tenant_id, limit=50)
+    matches: list[dict[str, Any]] = []
+    for r in prior:
+        rid = r.get("report_id")
+        if rid == report_id:
+            continue
+        r_sources = set((r.get("evidence_intelligence") or {}).get("sources") or [])
+        shared_sources = sorted(cur_sources & r_sources)
+        same_sev = (r.get("risk_intelligence") or {}).get("severity") == cur_sev
+        if not shared_sources and not same_sev:
+            continue
+        matches.append({
+            "report_id": rid,
+            "investigation_id": r.get("investigation_id"),
+            "shared_sources": shared_sources,
+            "same_severity": same_sev,
+            "historical_outcome": (r.get("consensus") or {}).get("outcome"),
+            "historical_severity": (r.get("risk_intelligence") or {}).get("severity"),
+            "created_at": r.get("created_at"),
+            "historical_only": True,
+            "is_current_fact": False,
+        })
+        if len(matches) >= max(1, min(limit, 20)):
+            break
+    return matches
+
+
+async def get_orchestration_overview(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Return unified, prioritized tenant investigation queue with explainable ranking."""
+    reports = await list_v06_reports(db, tenant_id=tenant_id, limit=max(1, min(limit, 50)))
+    sev_weight = {"critical": 60, "high": 45, "medium": 25, "low": 10}
+    state_dist: dict[str, int] = {"open": 0, "investigating": 0, "reviewed": 0, "closed": 0}
+    queue: list[dict[str, Any]] = []
+
+    for r in reports:
+        rid = str(r.get("report_id") or "")
+        lc = await get_lifecycle_state(db, tenant_id=tenant_id, report_id=rid)
+        st = str(lc.get("current_state") or "open")
+        state_dist[st] = state_dist.get(st, 0) + 1
+
+        sev = str((r.get("risk_intelligence") or {}).get("severity") or "low")
+        outcome = str((r.get("consensus") or {}).get("outcome") or "insufficient_evidence")
+        score = sev_weight.get(sev, 10)
+        reasons = [f"Severity '{sev}' (+{sev_weight.get(sev, 10)})."]
+
+        if outcome == "disputed":
+            score += 20
+            reasons.append("Disputed consensus / QA disagreement (+20).")
+        if any(d.get("type") == "partial_agent_failure" for d in (r.get("agent_disagreements") or [])):
+            score += 10
+            reasons.append("Partial specialist agent failure (+10).")
+        if st in {"open", "investigating"}:
+            score += 10
+            reasons.append(f"Active lifecycle state '{st}' (+10).")
+        elif st == "closed":
+            score = max(0, score - 20)
+            reasons.append("Closed investigation (-20).")
+
+        tier = "p1" if score >= 80 else ("p2" if score >= 55 else ("p3" if score >= 30 else "p4"))
+        queue.append({
+            "report_id": rid,
+            "investigation_id": r.get("investigation_id"),
+            "severity": sev,
+            "confidence": (r.get("risk_intelligence") or {}).get("confidence", 0.0),
+            "outcome": outcome,
+            "lifecycle_state": st,
+            "owner": lc.get("current_owner"),
+            "priority_score": score,
+            "priority_tier": tier,
+            "priority_reasons": reasons,
+            "agent_count": r.get("agent_count", 0),
+        })
+
+    queue.sort(key=lambda item: (-item["priority_score"], item["report_id"]))
+    return {
+        "total_investigations": len(queue),
+        "lifecycle_distribution": state_dist,
+        "prioritized_queue": queue,
+        "is_simulated": True,
+        "enforcement_enabled": False,
+        "enforcement_executed": False,
+    }
 
 
 async def list_analyst_notes(
@@ -1150,3 +1251,106 @@ async def record_copilot_decision(
     )
     await db.commit()
     return payload
+
+
+async def build_intelligence_memory_matches(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Return prior tenant-scoped reports matching provenance/outcome (never treated as current fact)."""
+    current = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if current is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    cur_sources = set((current.get("evidence_intelligence") or {}).get("sources") or [])
+    cur_sev = (current.get("risk_intelligence") or {}).get("severity")
+
+    prior = await list_v06_reports(db, tenant_id=tenant_id, limit=50)
+    matches: list[dict[str, Any]] = []
+    for r in prior:
+        rid = r.get("report_id")
+        if rid == report_id:
+            continue
+        r_sources = set((r.get("evidence_intelligence") or {}).get("sources") or [])
+        shared_sources = sorted(cur_sources & r_sources)
+        same_sev = (r.get("risk_intelligence") or {}).get("severity") == cur_sev
+        if not shared_sources and not same_sev:
+            continue
+        matches.append({
+            "report_id": rid,
+            "investigation_id": r.get("investigation_id"),
+            "shared_sources": shared_sources,
+            "same_severity": same_sev,
+            "historical_outcome": (r.get("consensus") or {}).get("outcome"),
+            "historical_severity": (r.get("risk_intelligence") or {}).get("severity"),
+            "created_at": r.get("created_at"),
+            "historical_only": True,
+            "is_current_fact": False,
+        })
+        if len(matches) >= max(1, min(limit, 20)):
+            break
+    return matches
+
+
+async def get_orchestration_overview(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Return unified, prioritized tenant investigation queue with explainable ranking."""
+    reports = await list_v06_reports(db, tenant_id=tenant_id, limit=max(1, min(limit, 50)))
+    sev_weight = {"critical": 60, "high": 45, "medium": 25, "low": 10}
+    state_dist: dict[str, int] = {"open": 0, "investigating": 0, "reviewed": 0, "closed": 0}
+    queue: list[dict[str, Any]] = []
+
+    for r in reports:
+        rid = str(r.get("report_id") or "")
+        lc = await get_lifecycle_state(db, tenant_id=tenant_id, report_id=rid)
+        st = str(lc.get("current_state") or "open")
+        state_dist[st] = state_dist.get(st, 0) + 1
+
+        sev = str((r.get("risk_intelligence") or {}).get("severity") or "low")
+        outcome = str((r.get("consensus") or {}).get("outcome") or "insufficient_evidence")
+        score = sev_weight.get(sev, 10)
+        reasons = [f"Severity '{sev}' (+{sev_weight.get(sev, 10)})."]
+
+        if outcome == "disputed":
+            score += 20
+            reasons.append("Disputed consensus / QA disagreement (+20).")
+        if any(d.get("type") == "partial_agent_failure" for d in (r.get("agent_disagreements") or [])):
+            score += 10
+            reasons.append("Partial specialist agent failure (+10).")
+        if st in {"open", "investigating"}:
+            score += 10
+            reasons.append(f"Active lifecycle state '{st}' (+10).")
+        elif st == "closed":
+            score = max(0, score - 20)
+            reasons.append("Closed investigation (-20).")
+
+        tier = "p1" if score >= 80 else ("p2" if score >= 55 else ("p3" if score >= 30 else "p4"))
+        queue.append({
+            "report_id": rid,
+            "investigation_id": r.get("investigation_id"),
+            "severity": sev,
+            "confidence": (r.get("risk_intelligence") or {}).get("confidence", 0.0),
+            "outcome": outcome,
+            "lifecycle_state": st,
+            "owner": lc.get("current_owner"),
+            "priority_score": score,
+            "priority_tier": tier,
+            "priority_reasons": reasons,
+            "agent_count": r.get("agent_count", 0),
+        })
+
+    queue.sort(key=lambda item: (-item["priority_score"], item["report_id"]))
+    return {
+        "total_investigations": len(queue),
+        "lifecycle_distribution": state_dist,
+        "prioritized_queue": queue,
+        "is_simulated": True,
+        "enforcement_enabled": False,
+        "enforcement_executed": False,
+    }
