@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+import InteractiveGraphCanvas from '@/components/platform/InteractiveGraphCanvas';
 import {
   fetchEvidenceDetailApi,
   fetchEvidenceGraphApi,
@@ -19,7 +20,7 @@ import {
   searchEvidenceApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Layers },
@@ -306,40 +307,16 @@ const EvidenceExplorerPage = () => {
                     </button>
                   )}
                 </div>
-                {(!graph.nodes || graph.nodes.length === 0) ? (
-                  <p className="py-6 text-center text-xs text-[var(--soc-faint)]">
-                    No relationship nodes available yet.
-                  </p>
-                ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {graph.nodes.slice(0, 24).map((node) => {
-                      const outgoing = (graph.edges || []).filter((e) => e.source === node.id);
-                      return (
-                        <button
-                          key={node.id}
-                          type="button"
-                          onClick={() => {
-                            setFocusId(node.id);
-                            handleSelectEvidence(node.id);
-                          }}
-                          className={`rounded-lg border p-3 text-left transition hover:border-[var(--pn-active-border)] ${
-                            focusId === node.id
-                              ? 'border-[var(--pn-active-border)] bg-[var(--pn-active-bg)]'
-                              : 'border-[var(--soc-line)] bg-[var(--pn-subtle-fill)]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className={`rounded border px-1.5 py-0.5 text-[10px] ${TYPE_STYLES[node.type] || 'border-[var(--soc-line)]'}`}>
-                              {node.type}
-                            </span>
-                            <span className="text-[10px] text-[var(--soc-faint)]">{outgoing.length} link(s)</span>
-                          </div>
-                          <p className="mt-1.5 truncate text-xs font-medium text-[var(--soc-text)]">{node.label}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <InteractiveGraphCanvas
+                  nodes={graph.nodes || []}
+                  edges={graph.edges || []}
+                  height={440}
+                  emptyMessage="No relationship nodes available yet."
+                  onSelectNode={(n) => {
+                    setFocusId(n.id);
+                    handleSelectEvidence(n.id);
+                  }}
+                />
               </div>
             )}
 

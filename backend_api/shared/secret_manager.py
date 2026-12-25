@@ -5,10 +5,76 @@ from __future__ import annotations
 import os
 import secrets
 
+from pathlib import Path
+from typing import Any, Protocol
+
 from loguru import logger
 
 
 CRITICAL_SECRET_KEYS = ("JWT_SECRET_KEY", "DB_PASSWORD", "NEO4J_PASSWORD")
+BASE_REQUIRED_SECRET_KEYS = ("JWT_SECRET_KEY", "DB_PASSWORD")
+
+
+class SecretProvider(Protocol):
+    """Provider-neutral contract for secret retrieval (names/metadata only in logs)."""
+
+    name: str
+
+    def get(self, key: str) -> str | None: ...
+    def metadata(self, key: str) -> dict[str, Any]: ...
+
+
+class EnvSecretProvider:
+    """Default environment-variable secret provider."""
+
+    name = "env"
+
+    def get(self, key: str) -> str | None:
+        return os.getenv(key) or None
+
+    def metadata(self, key: str) -> dict[str, Any]:
+        return {"key": key, "source": self.name, "present": bool(os.getenv(key)), "version": "env"}
+
+
+class FileSecretProvider:
+    """Reads secrets from mounted files under a configured base directory (e.g. /run/secrets)."""
+
+    name = "file"
+
+    def __init__(self, base_dir: str | Path) -> None:
+        self._base_dir = Path(base_dir)
+
+    def _path(self, key: str) -> Path:
+        return self._base_dir / key
+
+    def get(self, key: str) -> str | None:
+        p = self._path(key)
+        if not p.is_file():
+            return None
+        val = p.read_text(encoding="utf-8").strip()
+        return val or None
+
+    def metadata(self, key: str) -> dict[str, Any]:
+        p = self._path(key)
+        present = p.is_file() and bool(p.read_text(encoding="utf-8").strip())
+        ver = str(int(p.stat().st_mtime)) if present else "missing"
+        return {"key": key, "source": self.name, "present": present, "version": ver}
+
+
+def get_active_secret_provider() -> SecretProvider:
+    """Return configured SecretProvider (`env` default, `file` for mounted secrets)."""
+    choice = os.getenv("PHANTOMNET_SECRET_PROVIDER", "env").strip().lower()
+    if choice == "file":
+        return FileSecretProvider(os.getenv("PHANTOMNET_SECRET_DIR", "/run/secrets"))
+    return EnvSecretProvider()
+
+
+def get_required_secret_keys() -> tuple[str, ...]:
+    """Return required secret keys conditional on enabled graph backend."""
+    graph_backend = os.getenv("PHANTOMNET_GRAPH_BACKEND", "postgres").strip().lower()
+    if graph_backend == "neo4j":
+        return (*BASE_REQUIRED_SECRET_KEYS, "NEO4J_PASSWORD")
+    return BASE_REQUIRED_SECRET_KEYS
 INSECURE_SECRET_VALUES = {
     "changeme",
     "changeme123",
@@ -55,8 +121,9 @@ def generate_strong_secret(length_bytes: int = 32) -> str:
 def validate_secrets() -> None:
     """Validate critical secret presence and strength without emitting their values."""
     is_strict = _is_strict_environment()
-    for key in CRITICAL_SECRET_KEYS:
-        value = os.getenv(key)
+    provider = get_active_secret_provider()
+    for key in get_required_secret_keys():
+        value = provider.get(key)
         if not value:
             if is_strict:
                 logger.critical("Required environment secret is missing", key=key)

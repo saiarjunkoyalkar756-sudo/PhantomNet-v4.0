@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+import NetworkIntelligencePanel from '../components/platform/NetworkIntelligencePanel';
 import {
   createTrafficAnalysisApi,
   fetchTrafficClassificationsApi,
@@ -23,7 +24,7 @@ import {
   seedTrafficScenarioApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Layers },
@@ -316,6 +317,8 @@ const TrafficIntelligencePage = () => {
               )}
             </div>
           </div>
+
+          <NetworkIntelligencePanel />
         </div>
       ) : tab === 'events' ? (
         <div className="space-y-3">

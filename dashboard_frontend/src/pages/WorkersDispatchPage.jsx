@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Cpu, RefreshCw } from 'lucide-react';
 import { fetchRuntimeDispatchOverviewApi } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 export default function WorkersDispatchPage() {
   const [data, setData] = useState(null);

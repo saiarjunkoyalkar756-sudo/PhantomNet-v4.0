@@ -56,7 +56,7 @@ const KnowledgeMemoryPage = () => {
         }
       />
 
-      <DemoNotice />
+      {demoMode && <DemoNotice />}
 
       {!demoMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--soc-line)] bg-[var(--pn-subtle-fill)] px-4 py-2.5 text-xs">
@@ -73,7 +73,7 @@ const KnowledgeMemoryPage = () => {
                 setLifecycleErr(null);
                 try {
                   const res = await deduplicateMemoryApi();
-                  const data = res?.data?.data ?? res?.data ?? {};
+                  const data = res?.data?.data ?? res?.data ?? res ?? {};
                   setLifecycleMsg(`Duplicate scan complete: ${data.group_count ?? 0} duplicate group(s) found.`);
                 } catch (err) {
                   setLifecycleErr(err?.response?.data?.detail || 'Duplicate scan unavailable.');
@@ -110,7 +110,7 @@ const KnowledgeMemoryPage = () => {
                     memory_ids: candidateIds,
                     delete_sources: false,
                   });
-                  const data = res?.data?.data ?? res?.data ?? {};
+                  const data = res?.data?.data ?? res?.data ?? res ?? {};
                   setLifecycleMsg(
                     `Compacted ${(data.source_ids || candidateIds).length} record(s) into summary ${data.compacted_id || ''} (originals preserved).`
                   );
@@ -135,7 +135,7 @@ const KnowledgeMemoryPage = () => {
                 setLifecycleErr(null);
                 try {
                   const res = await cleanupMemoryApi({ max_age_days: 90, dry_run: true });
-                  const data = res?.data?.data ?? res?.data ?? {};
+                  const data = res?.data?.data ?? res?.data ?? res ?? {};
                   setLifecycleMsg(`Cleanup preview (90d TTL): ${data.eligible_count ?? 0} unpinned record(s) eligible.`);
                 } catch (err) {
                   setLifecycleErr(err?.response?.data?.detail || 'Cleanup preview unavailable.');
@@ -156,7 +156,7 @@ const KnowledgeMemoryPage = () => {
                 setLifecycleErr(null);
                 try {
                   const res = await cleanupMemoryApi({ max_age_days: 90, dry_run: false });
-                  const data = res?.data?.data ?? res?.data ?? {};
+                  const data = res?.data?.data ?? res?.data ?? res ?? {};
                   setLifecycleMsg(`Cleanup complete: purged ${data.deleted_count ?? 0} expired unpinned record(s).`);
                 } catch (err) {
                   setLifecycleErr(err?.response?.data?.detail || 'Cleanup failed.');

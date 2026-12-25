@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Sparkles } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
 import { DemoNotice, PageTitle } from '@/components/platform/PlatformBadges';
 
 const NewTaskPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const navigate = useNavigate();
   const { agents, createTask } = usePlatformStore();
   const [title, setTitle] = useState('');
@@ -29,7 +31,9 @@ const NewTaskPage = () => {
         description="Define an objective, assign a primary agent, and initialize a persistent session with step tracking."
       />
 
-      <DemoNotice message="Task creation runs in local demo state only. No external API calls or database writes occur until connected to the backend." />
+      {demoMode && (
+        <DemoNotice message="Task creation runs in local demo state only. No external API calls or database writes occur until connected to the backend." />
+      )}
 
       <form onSubmit={handleSubmit} className="soc-card space-y-5 p-6">
         <div>

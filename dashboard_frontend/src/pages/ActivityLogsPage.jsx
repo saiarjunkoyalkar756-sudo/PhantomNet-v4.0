@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
 import { DemoNotice, PageTitle, SeverityBadge } from '@/components/platform/PlatformBadges';
 
 const ActivityLogsPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { activityLogs } = usePlatformStore();
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState('all');
@@ -30,7 +32,7 @@ const ActivityLogsPage = () => {
         description="Chronological trail of task transitions, workspace messages, memory updates, and approval decisions."
       />
 
-      <DemoNotice />
+      {demoMode && <DemoNotice />}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative max-w-sm flex-1">

@@ -6,7 +6,7 @@ import {
   runGovernanceEvaluationApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 const pct = (val) => `${Math.round((Number(val) || 0) * 1000) / 10}%`;
 
 export default function EvaluationsDashboardPage() {

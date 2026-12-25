@@ -96,6 +96,7 @@ const router = createBrowserRouter([
       { path: 'recovery', element: <RecoveryWorkspacePage /> },
       { path: 'workers', element: <WorkersDispatchPage /> },
       { path: 'memory', element: <KnowledgeMemoryPage /> },
+      { path: 'knowledge', element: <Navigate to="/memory" replace /> },
       { path: 'findings', element: <FindingsPage /> },
       { path: 'approvals', element: <ApprovalsPage /> },
       { path: 'providers', element: <ModelProvidersPage /> },

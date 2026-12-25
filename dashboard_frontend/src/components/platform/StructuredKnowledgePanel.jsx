@@ -49,8 +49,8 @@ export default function StructuredKnowledgePanel() {
         fetchKnowledgeApi(params),
         fetchKnowledgeConflictsApi(),
       ]);
-      const kData = kRes?.data?.data ?? kRes?.data ?? {};
-      const cData = cRes?.data?.data ?? cRes?.data ?? {};
+      const kData = kRes?.data?.data ?? kRes?.data ?? kRes ?? {};
+      const cData = cRes?.data?.data ?? cRes?.data ?? cRes ?? {};
       setItems(Array.isArray(kData.items) ? kData.items : []);
       setConflicts(Array.isArray(cData.items) ? cData.items : []);
     } catch (err) {

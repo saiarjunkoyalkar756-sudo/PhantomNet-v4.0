@@ -83,6 +83,12 @@ export const respondTaskInteraction = (interactionId, responseText) =>
   api.post(`/platform/interactions/${interactionId}/respond`, { response_text: responseText });
 
 export const fetchProvidersStatusApi = () => api.get('/platform/providers/status');
+export const saveProviderConfigApi = (providerKey, payload) =>
+  api.put(`/platform/providers/${encodeURIComponent(providerKey)}`, payload);
+export const deleteProviderConfigApi = (providerKey) =>
+  api.delete(`/platform/providers/${encodeURIComponent(providerKey)}`);
+export const testProviderConnectionApi = (providerKey) =>
+  api.post(`/platform/providers/${encodeURIComponent(providerKey)}/test`);
 
 // Phase 5: Agent Studio, Templates, Conversations & Playground
 export const fetchAgentsApi = (params) => api.get('/platform/agents', { params });
@@ -144,6 +150,14 @@ export const fetchTrafficEvidenceApi = (params) =>
   api.get('/platform/traffic-intelligence/evidence', { params });
 export const createTrafficAnalysisApi = (payload) =>
   api.post('/platform/traffic-intelligence/analyze', payload);
+export const fetchNetworkAgentsApi = () =>
+  api.get('/platform/traffic-intelligence/network/agents');
+export const fetchNetworkAnalyticsApi = () =>
+  api.get('/platform/traffic-intelligence/network/analytics');
+export const runNetworkAnalysisApi = (depth = 'C') =>
+  api.post('/platform/traffic-intelligence/network/analyze', null, { params: { depth } });
+export const replayOfflineLogsApi = (records, sourceFormat = 'auto') =>
+  api.post('/platform/traffic-intelligence/replay', { records, source_format: sourceFormat });
 
 // Phase D: Unified Evidence Explorer
 export const fetchEvidenceOverviewApi = () => api.get('/platform/evidence/overview');
@@ -249,3 +263,9 @@ export const aggregateDispatchApi = (parentTaskId) =>
 
 // Phase AL/AM: Unified Autonomous Intelligence Cycle
 export const runIntelligenceCycleApi = (payload = {}) => api.post('/platform/intelligence/run', payload);
+
+// Unified AI Defence Engine (13-stage simulation-only lifecycle)
+export const fetchDefenceEngineStatusApi = () => api.get('/platform/defence-engine/status');
+export const fetchDefenceEngineRunsApi = (params = {}) => api.get('/platform/defence-engine/runs', { params });
+export const runDefenceEngineApi = (payload = {}) => api.post('/platform/defence-engine/run', payload);
+export const sendWorkspaceChatApi = (payload) => api.post('/platform/workspace/chat', payload);

@@ -22,7 +22,7 @@ import {
   simulateDecisionApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Layers },

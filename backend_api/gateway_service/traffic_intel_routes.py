@@ -351,3 +351,127 @@ async def get_analysis_status(
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Network & Traffic AI Intelligence Pillar (Simulation-Only)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/network/agents")
+async def list_network_agents_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    from backend_api.traffic_intel.network_intelligence import (
+        NETWORK_INTELLIGENCE_VERSION,
+        NETWORK_SPECIALIST_AGENTS,
+        SYSTEM_GOVERNANCE_STATES,
+    )
+
+    return success_response(
+        data={
+            "engine_version": NETWORK_INTELLIGENCE_VERSION,
+            "agent_count": len(NETWORK_SPECIALIST_AGENTS),
+            "agents": [a.to_dict() for a in NETWORK_SPECIALIST_AGENTS],
+            "governance_states": list(SYSTEM_GOVERNANCE_STATES),
+            "live_telemetry_enabled": False,
+            "enforcement_enabled": False,
+        }
+    )
+
+
+@router.get("/network/analytics")
+async def get_network_analytics_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.traffic_intel.network_intelligence import (
+        SYSTEM_GOVERNANCE_STATES,
+        analyze_dns_metadata,
+        analyze_network_behaviour,
+        analyze_protocol_metadata,
+        build_network_topology,
+        compute_traffic_analytics,
+        evaluate_data_quality,
+    )
+    from backend_api.traffic_intel.store import load_all_tenant_events
+
+    tid = _tenant_uuid(current_user)
+    events = await load_all_tenant_events(db, tenant_id=tid)
+    return success_response(
+        data={
+            "is_synthetic": True,
+            "live_telemetry_enabled": False,
+            "enforcement_enabled": False,
+            "governance_states": list(SYSTEM_GOVERNANCE_STATES),
+            "data_quality": evaluate_data_quality(events),
+            "traffic_analytics": compute_traffic_analytics(events),
+            "dns_analytics": analyze_dns_metadata(events),
+            "protocol_analytics": analyze_protocol_metadata(events),
+            "behaviour_findings": analyze_network_behaviour(events, tenant_id=tid),
+            "topology": build_network_topology(events),
+        }
+    )
+
+
+@router.post("/network/analyze", status_code=status.HTTP_201_CREATED)
+async def run_network_analysis_route(
+    depth: Literal["A", "B", "C"] = Query(default="C"),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.traffic_intel.network_intelligence import run_network_intelligence_analysis
+    from backend_api.traffic_intel.store import load_all_tenant_events
+
+    tid = _tenant_uuid(current_user)
+    events = await load_all_tenant_events(db, tenant_id=tid)
+    result = await run_network_intelligence_analysis(
+        db,
+        tenant_id=tid,
+        events=events,
+        depth=depth,
+        actor=str(getattr(current_user, "username", "operator")),
+    )
+    await db.commit()
+    return success_response(data=result)
+
+
+@router.post("/replay", status_code=status.HTTP_201_CREATED)
+async def replay_offline_logs_route(
+    body: dict,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Import exported JSON log records (read-only offline replay; zero live sniffing/blocking)."""
+    from backend_api.traffic_intel.log_replay import parse_replay_records
+
+    raw_records = body.get("records")
+    if not isinstance(raw_records, list) or not raw_records:
+        raise HTTPException(status_code=422, detail="'records' must be a non-empty JSON array.")
+    source_format = str(body.get("source_format") or "auto").strip().lower()
+    if source_format not in {"auto", "nginx", "suricata", "zeek", "firewall", "generic"}:
+        raise HTTPException(status_code=422, detail="Unsupported source_format.")
+
+    try:
+        accepted, rejected = parse_replay_records(raw_records, source_format=source_format)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    ingested = []
+    if accepted:
+        ingested = await ingest_synthetic_events(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            raw_events=accepted,
+            actor=str(getattr(current_user, "username", "operator")),
+        )
+    return success_response(
+        data={
+            "mode": "offline_log_replay",
+            "enforcement_enabled": False,
+            "enforcement_executed": False,
+            "accepted_count": len(ingested),
+            "rejected_count": len(rejected),
+            "rejected": rejected,
+        }
+    )

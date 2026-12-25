@@ -117,8 +117,14 @@ const useAuthStore = create((set, get) => ({
             loading: false,
         });
     } catch (error) {
-        console.warn("Authentication refresh failed; clearing the local session.", error);
-        get().logout();
+        const status = error?.status ?? error?.response?.status ?? null;
+        if (status === 401 || status === 403) {
+            console.warn("Authentication refresh failed; clearing the local session.", error);
+            get().logout();
+            return;
+        }
+        console.warn("Transient error while validating session; preserving local session.", error);
+        set({ loading: false });
     }
   },
 

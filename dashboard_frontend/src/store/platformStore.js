@@ -15,7 +15,6 @@ import {
 } from '@/data/platformDemoData';
 import useAuthStore from '@/store/authStore';
 import {
-  appendExecutionEventApi,
   createAgentSession,
   createMemoryRecordApi,
   createTaskApi,
@@ -26,6 +25,7 @@ import {
   fetchTasks,
   fetchWorkflowGraph,
   saveWorkflowGraph,
+  sendWorkspaceChatApi,
   updateTaskApi,
 } from '@/services/platform.service';
 
@@ -337,19 +337,66 @@ const usePlatformStore = create((set, get) => ({
   sendWorkspaceMessage: async (sessionId, content) => {
     const trimmed = content.trim();
     if (!trimmed) return;
+    const userMsg = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      timestamp: shortTime(),
+    };
+    const currentSession = get().sessions.find((s) => s.id === sessionId);
+    const history = (currentSession?.messages || []).slice(-10).map((m) => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content: m.content,
+    }));
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === sessionId
+          ? { ...s, updatedAt: 'just now', messages: [...(s.messages || []), userMsg] }
+          : s
+      ),
+    }));
     if (!isDemo()) {
       try {
-        const ev = await appendExecutionEventApi({
-          actor: 'operator',
-          action: 'session.message',
-          message: trimmed,
+        const res = await sendWorkspaceChatApi({
           session_id: sessionId,
+          message: trimmed,
+          history,
+          agent: currentSession?.agent || 'PhantomNet Agent',
         });
+        const data = res?.data?.data ?? res?.data ?? res ?? {};
+        const replyMsg = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          agent: data.agent || currentSession?.agent || 'Agent',
+          content: data.reply || 'Message recorded.',
+          timestamp: shortTime(),
+          mode: data.mode,
+          provider: data.provider,
+          model: data.model,
+        };
         set((state) => ({
-          activityLogs: [normalizeEvent(ev), ...state.activityLogs],
+          sessions: state.sessions.map((s) =>
+            s.id === sessionId
+              ? { ...s, updatedAt: 'just now', messages: [...(s.messages || []), replyMsg] }
+              : s
+          ),
         }));
       } catch (err) {
-        set({ error: err?.message || 'Failed to append workspace event.' });
+        const errMsg = {
+          id: `e-${Date.now()}`,
+          role: 'assistant',
+          agent: 'System',
+          content: err?.response?.data?.detail || err?.message || 'Unable to reach AI workspace chat endpoint.',
+          timestamp: shortTime(),
+        };
+        set((state) => ({
+          error: err?.message || 'Failed to send workspace message.',
+          sessions: state.sessions.map((s) =>
+            s.id === sessionId
+              ? { ...s, messages: [...(s.messages || []), errMsg] }
+              : s
+          ),
+        }));
       }
       return;
     }

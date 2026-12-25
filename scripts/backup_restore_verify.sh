@@ -60,9 +60,14 @@ INSERT INTO execution_events (id, tenant_id, task_id, level, actor, action, mess
 SQL
 
 SRC_TABLES=$(docker exec "$CN" psql -U pn_test -d phantomnet_src -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+SRC_INDEXES=$(docker exec "$CN" psql -U pn_test -d phantomnet_src -tAc "SELECT count(*) FROM pg_indexes WHERE schemaname='public';")
+SRC_CONSTRAINTS=$(docker exec "$CN" psql -U pn_test -d phantomnet_src -tAc "SELECT count(*) FROM information_schema.table_constraints WHERE table_schema='public';")
+SRC_SEQUENCES=$(docker exec "$CN" psql -U pn_test -d phantomnet_src -tAc "SELECT count(*) FROM pg_sequences WHERE schemaname='public';")
 
 echo "STEP=pg_dump_custom"
 docker exec "$CN" pg_dump -U pn_test -Fc phantomnet_src -f "$DUMP"
+DUMP_SHA256=$(docker exec "$CN" sha256sum "$DUMP" | awk '{print $1}')
+echo "DUMP_SHA256=$DUMP_SHA256"
 
 echo "STEP=create_clean_restore_db"
 docker exec "$CN" createdb -U pn_test phantomnet_restored
@@ -72,6 +77,9 @@ docker exec "$CN" pg_restore -U pn_test -d phantomnet_restored --no-owner "$DUMP
 
 echo "STEP=verify_full_schema_and_data"
 DST_TABLES=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+DST_INDEXES=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM pg_indexes WHERE schemaname='public';")
+DST_CONSTRAINTS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM information_schema.table_constraints WHERE table_schema='public';")
+DST_SEQUENCES=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM pg_sequences WHERE schemaname='public';")
 VER=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT version_num FROM alembic_version;")
 TENANTS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM tenants WHERE name LIKE 'aj-tenant-%';")
 T1_TASKS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM task_sessions WHERE tenant_id='11111111-1111-1111-1111-111111111111';")
@@ -80,6 +88,9 @@ PROV=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT att
 EVS=$(docker exec "$CN" psql -U pn_test -d phantomnet_restored -tAc "SELECT count(*) FROM execution_events WHERE action='investigation.created';")
 
 test "$SRC_TABLES" = "$DST_TABLES"
+test "$SRC_INDEXES" = "$DST_INDEXES"
+test "$SRC_CONSTRAINTS" = "$DST_CONSTRAINTS"
+test "$SRC_SEQUENCES" = "$DST_SEQUENCES"
 test "$VER" = "a7b8c9d0e1f2"
 test "$TENANTS" = "2"
 test "$T1_TASKS" = "1"
@@ -87,5 +98,5 @@ test "$T2_TASKS" = "1"
 test "$PROV" = "telemetry_ledger"
 test "$EVS" = "1"
 
-echo "SRC_TABLES=$SRC_TABLES DST_TABLES=$DST_TABLES ALEMBIC=$VER TENANTS=$TENANTS T1=$T1_TASKS T2=$T2_TASKS PROV=$PROV EVS=$EVS"
+echo "SRC_TABLES=$SRC_TABLES DST_TABLES=$DST_TABLES INDEXES=$DST_INDEXES CONSTRAINTS=$DST_CONSTRAINTS SEQUENCES=$DST_SEQUENCES ALEMBIC=$VER TENANTS=$TENANTS T1=$T1_TASKS T2=$T2_TASKS PROV=$PROV EVS=$EVS"
 echo "FULL_SCHEMA_BACKUP_RESTORE=PASS"

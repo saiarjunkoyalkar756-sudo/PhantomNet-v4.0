@@ -13,7 +13,13 @@ import useAuthStore from '@/store/authStore';
 const TopBar = ({ onOpenMobileNav, onOpenCommandPalette }) => {
   const navigate = useNavigate();
   const { user, demoMode, logout } = useAuthStore();
-  const tenantLabel = user?.tenant_id || user?.tenant || user?.organization || 'default';
+  const rawTenant = user?.tenant_id || user?.tenant || user?.organization || 'default';
+  const tenantLabel =
+    rawTenant === '00000000-0000-0000-0000-000000000001'
+      ? 'default'
+      : rawTenant.length > 16
+        ? `${rawTenant.slice(0, 8)}…`
+        : rawTenant;
 
   return (
     <header
@@ -29,7 +35,10 @@ const TopBar = ({ onOpenMobileNav, onOpenCommandPalette }) => {
         >
           <Menu size={18} />
         </button>
-        <span className="hidden h-6 items-center rounded-md border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--soc-teal)] sm:inline-flex">
+        <span
+          title={rawTenant}
+          className="hidden h-6 items-center rounded-md border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--soc-teal)] sm:inline-flex"
+        >
           <ShieldCheck size={12} className="mr-1.5" />
           <span className="soc-mono">{tenantLabel}</span>
         </span>

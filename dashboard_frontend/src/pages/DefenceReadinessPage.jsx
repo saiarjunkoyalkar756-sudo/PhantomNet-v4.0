@@ -11,6 +11,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
+import AIDefenceEnginePanel from '../components/platform/AIDefenceEnginePanel';
 import {
   evaluateDetectionsApi,
   fetchDefenceOverviewApi,
@@ -26,7 +27,7 @@ import {
   simulateResponseApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Layers },
@@ -266,21 +267,24 @@ const DefenceReadinessPage = () => {
           Loading defence readiness telemetry…
         </div>
       ) : tab === 'overview' ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: 'Telemetry Events', value: overview?.total_telemetry_events ?? 0 },
-            { label: 'Detection Findings', value: overview?.total_findings ?? 0 },
-            { label: 'Response Simulations', value: overview?.total_response_simulations ?? 0 },
-            {
-              label: 'Telemetry Providers Ready',
-              value: `${overview?.telemetry_providers_configured ?? 0} / ${overview?.telemetry_providers_total ?? 0}`,
-            },
-          ].map((k) => (
-            <div key={k.label} className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-panel)] p-4">
-              <p className="text-xs text-[var(--soc-faint)]">{k.label}</p>
-              <p className="mt-1 text-2xl font-semibold text-[var(--soc-text)]">{k.value}</p>
-            </div>
-          ))}
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { label: 'Telemetry Events', value: overview?.total_telemetry_events ?? 0 },
+              { label: 'Detection Findings', value: overview?.total_findings ?? 0 },
+              { label: 'Response Simulations', value: overview?.total_response_simulations ?? 0 },
+              {
+                label: 'Telemetry Providers Ready',
+                value: `${overview?.telemetry_providers_configured ?? 0} / ${overview?.telemetry_providers_total ?? 0}`,
+              },
+            ].map((k) => (
+              <div key={k.label} className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-panel)] p-4">
+                <p className="text-xs text-[var(--soc-faint)]">{k.label}</p>
+                <p className="mt-1 text-2xl font-semibold text-[var(--soc-text)]">{k.value}</p>
+              </div>
+            ))}
+          </div>
+          <AIDefenceEnginePanel />
         </div>
       ) : tab === 'telemetry' ? (
         <div className="space-y-2">

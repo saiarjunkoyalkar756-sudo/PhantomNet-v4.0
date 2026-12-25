@@ -10,7 +10,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-SUPPORTED_PROVIDERS = frozenset({"gemini", "openai", "ollama"})
+SUPPORTED_PROVIDERS = frozenset({"gemini", "openai", "openai_compatible", "ollama"})
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"pn_ing_[A-Za-z0-9_]+"), "[REDACTED_INGEST_KEY]"),
@@ -95,18 +95,22 @@ class LlmProviderClient:
         api_key: str | None = None,
         model: str | None = None,
         ollama_url: str | None = None,
+        base_url: str | None = None,
         timeout: float = 12.0,
     ) -> None:
         self.provider = (provider or os.getenv("PHANTOMNET_AI_PROVIDER", "")).strip().lower()
         self.api_key = (api_key or os.getenv("PHANTOMNET_AI_API_KEY", "")).strip()
         self.model = (model or os.getenv("PHANTOMNET_AI_MODEL", "")).strip()
         self.ollama_url = (ollama_url or os.getenv("PHANTOMNET_OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
+        self.base_url = (base_url or os.getenv("PHANTOMNET_AI_BASE_URL", "")).strip().rstrip("/")
         self.timeout = timeout
 
     @property
     def configured(self) -> bool:
         if self.provider == "ollama":
             return bool(self.ollama_url)
+        if self.provider == "openai_compatible":
+            return bool(self.api_key) and bool(self.base_url)
         return self.provider in {"gemini", "openai"} and bool(self.api_key)
 
     def configuration_status(self) -> tuple[str, str]:
@@ -119,12 +123,14 @@ class LlmProviderClient:
         if self.provider not in SUPPORTED_PROVIDERS:
             return (
                 "unsupported_provider",
-                f"Provider '{self.provider}' is not supported. Use gemini, openai, or ollama.",
+                f"Provider '{self.provider}' is not supported. Use gemini, openai, openai_compatible, or ollama.",
             )
         if self.provider == "ollama":
             if not self.ollama_url:
                 return ("missing_ollama_url", "Ollama endpoint URL is not configured.")
             return ("configured", f"Ollama endpoint configured for model '{self.model or 'llama3.2'}'.")
+        if self.provider == "openai_compatible" and not self.base_url:
+            return ("missing_base_url", "OpenAI-compatible provider requires a Base URL.")
         if not self.api_key:
             return (
                 "missing_api_key",
@@ -139,6 +145,8 @@ class LlmProviderClient:
             return "gemini-2.5-flash"
         if self.provider == "openai":
             return "gpt-4o-mini"
+        if self.provider == "openai_compatible":
+            return "deepseek/deepseek-chat"
         if self.provider == "ollama":
             return "llama3.2"
         return ""
@@ -201,8 +209,12 @@ class LlmProviderClient:
                         "total_tokens": int(um.get("totalTokenCount", 0)),
                     }
 
-            elif self.provider == "openai":
-                url = "https://api.openai.com/v1/chat/completions"
+            elif self.provider in {"openai", "openai_compatible"}:
+                if self.provider == "openai_compatible":
+                    base = self.base_url or "https://openrouter.ai/api/v1"
+                    url = f"{base}/chat/completions"
+                else:
+                    url = "https://api.openai.com/v1/chat/completions"
                 body = {
                     "model": model,
                     "temperature": temp,

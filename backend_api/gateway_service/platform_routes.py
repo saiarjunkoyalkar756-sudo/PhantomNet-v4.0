@@ -1800,52 +1800,133 @@ async def respond_task_interaction(
 
 
 # ---------------------------------------------------------------------------
-# Phase 4: Secret-Free Provider Configuration Status
+# Phase 4 + Dashboard Write-Only Provider API Key Management
 # ---------------------------------------------------------------------------
 
 import os
+from backend_api.gateway_service.provider_config_store import (
+    PROVIDER_BY_KEY,
+    apply_stored_active_provider,
+    delete_provider_config,
+    get_public_provider_status,
+    get_runtime_provider_config,
+    is_valid_provider_key,
+    save_provider_config,
+)
+
+# Apply any dashboard-saved active provider to process env when the router loads.
+apply_stored_active_provider()
+
+
+class ProviderConfigRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=160)
+    base_url: str | None = Field(default=None, max_length=512)
+    set_active: bool = False
+    enabled: bool = True
+    priority: int = Field(default=100, ge=1, le=1000)
+
+
+ProviderConfigRequest.model_rebuild()
 
 
 @router.get("/providers/status")
 async def get_providers_status(
     current_user: User = Depends(require_capability("alerts:read")),
 ):
-    """Return non-secret configuration status of supported LLM providers in llm_client.py."""
-    active_provider = os.getenv("PHANTOMNET_AI_PROVIDER", "").strip().lower()
-    active_model = os.getenv("PHANTOMNET_AI_MODEL", "").strip()
-    has_api_key = bool(os.getenv("PHANTOMNET_AI_API_KEY", "").strip())
-    ollama_url = os.getenv("PHANTOMNET_OLLAMA_URL", "http://127.0.0.1:11434").strip()
+    """Return non-secret configuration status of supported LLM providers."""
+    return success_response(data=get_public_provider_status())
 
-    items = [
-        {
-            "provider_key": "gemini",
-            "name": "Google Gemini",
-            "configured": active_provider == "gemini" and has_api_key,
-            "active": active_provider == "gemini",
-            "default_model": active_model if active_provider == "gemini" and active_model else "gemini-2.5-flash",
-            "available_models": ["gemini-2.5-flash", "gemini-2.5-pro"],
-            "env_hint": "PHANTOMNET_AI_PROVIDER=gemini + PHANTOMNET_AI_API_KEY",
-        },
-        {
-            "provider_key": "openai",
-            "name": "OpenAI",
-            "configured": active_provider == "openai" and has_api_key,
-            "active": active_provider == "openai",
-            "default_model": active_model if active_provider == "openai" and active_model else "gpt-4o-mini",
-            "available_models": ["gpt-4o-mini", "gpt-4o"],
-            "env_hint": "PHANTOMNET_AI_PROVIDER=openai + PHANTOMNET_AI_API_KEY",
-        },
-        {
-            "provider_key": "ollama",
-            "name": "Ollama (Local)",
-            "configured": active_provider == "ollama" and bool(ollama_url),
-            "active": active_provider == "ollama",
-            "default_model": active_model if active_provider == "ollama" and active_model else "llama3.2",
-            "available_models": ["llama3.2", "qwen2.5-coder", "mistral"],
-            "env_hint": f"PHANTOMNET_AI_PROVIDER=ollama + PHANTOMNET_OLLAMA_URL ({ollama_url})",
-        },
-    ]
-    return success_response(data={"active_provider": active_provider or None, "items": items})
+
+@router.put("/providers/{provider_key}")
+async def upsert_provider_config(
+    provider_key: str,
+    payload: ProviderConfigRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+):
+    """Save or update an encrypted, write-only LLM provider API key from the dashboard."""
+    key = provider_key.strip().lower()
+    if not is_valid_provider_key(key):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported provider '{provider_key}'. Supported: {', '.join(sorted(PROVIDER_BY_KEY))} or custom_<name>",
+        )
+    if payload.base_url:
+        u = payload.base_url.strip().lower()
+        if not (u.startswith("https://") or u.startswith("http://")):
+            raise HTTPException(
+                status_code=400,
+                detail="base_url must start with http:// or https://",
+            )
+    try:
+        updated_by = getattr(current_user, "email", None) or getattr(current_user, "username", None) or str(getattr(current_user, "id", "operator"))
+        data = save_provider_config(
+            key,
+            api_key=payload.api_key,
+            model=payload.model,
+            base_url=payload.base_url,
+            name=payload.name,
+            set_active=payload.set_active,
+            enabled=payload.enabled,
+            priority=payload.priority,
+            updated_by=updated_by,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return success_response(data=data)
+
+
+@router.delete("/providers/{provider_key}")
+async def remove_provider_config(
+    provider_key: str,
+    current_user: User = Depends(require_capability("cases:write")),
+):
+    """Delete a dashboard-stored provider configuration (falls back to .env if present)."""
+    key = provider_key.strip().lower()
+    if not is_valid_provider_key(key):
+        raise HTTPException(status_code=404, detail=f"Unknown provider '{provider_key}'.")
+    return success_response(data=delete_provider_config(key))
+
+
+@router.post("/providers/{provider_key}/test")
+async def test_provider_connection(
+    provider_key: str,
+    current_user: User = Depends(require_capability("cases:write")),
+):
+    """Probe the configured provider with a tiny bounded call and return scrubbed diagnostics."""
+    from backend_api.gateway_service.llm_client import LlmProviderClient, scrub_sensitive_text
+
+    key = provider_key.strip().lower()
+    if not is_valid_provider_key(key):
+        raise HTTPException(status_code=404, detail=f"Unknown provider '{provider_key}'.")
+
+    cfg = get_runtime_provider_config(key)
+    runtime_provider = cfg.get("runtime_provider") or ("openai_compatible" if key.startswith("custom_") else key)
+    client = LlmProviderClient(
+        provider=runtime_provider,
+        api_key=cfg.get("api_key") or None,
+        model=cfg.get("model") or None,
+        ollama_url=cfg.get("base_url") if runtime_provider == "ollama" else None,
+        base_url=cfg.get("base_url") if runtime_provider != "ollama" else None,
+        timeout=10.0,
+    )
+    res = client.complete_chat(
+        system_prompt="Reply with the single word OK.",
+        messages=[{"role": "user", "content": "ping"}],
+        temperature=0.0,
+        max_tokens=8,
+    )
+    return success_response(
+        data={
+            "provider_key": key,
+            "ok": res.ok,
+            "model": res.model,
+            "latency_ms": res.latency_ms,
+            "error_code": res.error_code,
+            "error_message": scrub_sensitive_text(res.error_message) if res.error_message else None,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2997,6 +3078,190 @@ async def run_intelligence_cycle_route(
     )
     await db.commit()
     return success_response(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Unified AI Defence Engine (Simulation-Only 13-Stage Lifecycle)
+# ---------------------------------------------------------------------------
+
+
+class DefenceEngineRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_key: str | None = Field(default=None, max_length=64)
+    traffic_scenario: str = Field(default="mixed_activity", max_length=64)
+    use_llm: bool = False
+    expected_review_required: bool = True
+
+
+@router.get("/defence-engine/status")
+async def get_defence_engine_status_route(
+    current_user: User = Depends(require_capability("alerts:read")),
+):
+    from backend_api.runtime.ai_defence_engine import get_defence_engine_status
+
+    return success_response(data=get_defence_engine_status())
+
+
+@router.get("/defence-engine/runs")
+async def list_defence_engine_runs_route(
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.ai_defence_engine import list_defence_engine_runs
+
+    items = await list_defence_engine_runs(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(data={"items": items, "count": len(items), "is_simulated": True})
+
+
+@router.post("/defence-engine/run", status_code=status.HTTP_201_CREATED)
+async def run_defence_engine_route(
+    body: DefenceEngineRunRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend_api.runtime.ai_defence_engine import run_ai_defence_cycle
+
+    data = await run_ai_defence_cycle(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        scenario_key=body.scenario_key,
+        traffic_scenario=body.traffic_scenario,
+        actor=str(getattr(current_user, "username", "operator")),
+        use_llm=body.use_llm,
+        expected_review_required=body.expected_review_required,
+    )
+    await db.commit()
+    return success_response(data=data)
+
+
+class WorkspaceChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str | None = Field(default=None, max_length=128)
+    message: str = Field(min_length=1, max_length=4000)
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
+    agent: str = Field(default="PhantomNet Agent", max_length=128)
+
+
+WorkspaceChatRequest.model_rebuild()
+
+
+@router.post("/workspace/chat", status_code=status.HTTP_201_CREATED)
+async def workspace_chat_route(
+    body: WorkspaceChatRequest,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist an AI Workspace message and return a live reply from the active LLM provider."""
+    from backend_api.gateway_service.llm_client import LlmProviderClient, scrub_sensitive_text
+    from backend_api.shared.execution_event_repository import ExecutionEventRepository
+
+    tid = _tenant_uuid(current_user)
+    actor = str(getattr(current_user, "username", "operator"))
+    user_text = body.message.strip()
+    parsed_sid = None
+    if body.session_id:
+        try:
+            parsed_sid = UUID(body.session_id)
+        except ValueError:
+            parsed_sid = None
+
+    repo = ExecutionEventRepository()
+    await repo.append_event(
+        db,
+        tenant_id=tid,
+        session_id=parsed_sid,
+        actor=actor,
+        action="session.message",
+        message=scrub_sensitive_text(user_text)[:500],
+    )
+
+    pub = get_public_provider_status()
+    active_key = pub.get("active_provider")
+    cfg = get_runtime_provider_config(active_key) if active_key else {}
+    runtime_provider = cfg.get("runtime_provider") or (
+        "openai_compatible" if (active_key or "").startswith("custom_") else active_key
+    )
+
+    safe_history = [
+        {
+            "role": "assistant" if m.get("role") == "assistant" else "user",
+            "content": str(m.get("content") or "")[:2000],
+        }
+        for m in body.history[-10:]
+        if isinstance(m, dict) and m.get("content")
+    ]
+    safe_history.append({"role": "user", "content": user_text})
+
+    client = LlmProviderClient(
+        provider=runtime_provider or None,
+        api_key=cfg.get("api_key") or None,
+        model=cfg.get("model") or None,
+        ollama_url=cfg.get("base_url") if runtime_provider == "ollama" else None,
+        base_url=cfg.get("base_url") if runtime_provider != "ollama" else None,
+        timeout=20.0,
+    )
+
+    if client.configured:
+        res = client.complete_chat(
+            system_prompt=(
+                f"You are {body.agent} inside PhantomNet, an autonomous AI cyber-defence "
+                "platform currently operating in simulation-only mode (enforcement_enabled=false). "
+                "Be concise, factual, and evidence-first."
+            ),
+            messages=safe_history,
+            temperature=0.2,
+            max_tokens=400,
+        )
+        if res.ok and res.text:
+            reply_text = scrub_sensitive_text(res.text.strip())
+            mode = "llm"
+            provider_out = active_key or res.provider
+            model_out = res.model
+            latency_ms = res.latency_ms
+        else:
+            reply_text = (
+                f"LLM provider unavailable ({res.error_code or 'error'}). "
+                "Your message was saved to the session audit trail."
+            )
+            mode = "fallback"
+            provider_out = active_key or res.provider
+            model_out = res.model
+            latency_ms = res.latency_ms
+    else:
+        reply_text = (
+            "No LLM provider is currently configured. Add one in /providers to enable live replies. "
+            "Your message was saved to the session audit trail."
+        )
+        mode = "unconfigured"
+        provider_out = None
+        model_out = None
+        latency_ms = 0
+
+    await repo.append_event(
+        db,
+        tenant_id=tid,
+        session_id=parsed_sid,
+        actor=body.agent,
+        action="session.reply",
+        message=reply_text[:500],
+        payload={"mode": mode, "provider": provider_out, "model": model_out},
+    )
+    await db.commit()
+    return success_response(
+        data={
+            "session_id": body.session_id,
+            "user_message": user_text,
+            "reply": reply_text,
+            "agent": body.agent,
+            "mode": mode,
+            "provider": provider_out,
+            "model": model_out,
+            "latency_ms": latency_ms,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------

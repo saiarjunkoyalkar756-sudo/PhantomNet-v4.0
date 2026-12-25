@@ -7,7 +7,7 @@ import {
   verifyRecoveryPlanApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const statusBadge = (s) => {
   const v = String(s || '').toLowerCase();

@@ -8,7 +8,7 @@ import {
   transitionInvestigationStatusApi,
 } from '../services/platform.service';
 
-const unwrap = (res) => res?.data?.data ?? res?.data ?? {};
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
 const badgeClass = (value) => {
   const v = String(value || '').toLowerCase();

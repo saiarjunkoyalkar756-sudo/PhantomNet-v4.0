@@ -13,6 +13,7 @@ from fastapi import (
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from fastapi.responses import JSONResponse
 import os
 from dotenv import load_dotenv
@@ -231,8 +232,14 @@ async def gateway_shutdown(app: FastAPI):
 # The Phase 7 self-hosted reference supplies all declared dependencies. /ready fails
 # closed whenever one is unavailable; /health remains diagnostic and secret-safe.
 
-# Initialize slowapi limiter
-limiter = Limiter(key_func=get_remote_address)
+# Initialize slowapi limiter (uses Redis when REDIS_URL is configured; explicit local fallback otherwise)
+_rl_redis_url = os.getenv("REDIS_URL", "").strip()
+if _rl_redis_url:
+    limiter = Limiter(key_func=get_remote_address, storage_uri=_rl_redis_url, key_prefix="phantomnet:v1:rl")
+    RATE_LIMIT_MODE = "redis_shared"
+else:
+    limiter = Limiter(key_func=get_remote_address, storage_uri="memory://")
+    RATE_LIMIT_MODE = "process_local_fallback"
 
 app = create_phantom_service(
     name="Gateway Service",
@@ -321,8 +328,8 @@ async def add_security_headers(request: Request, call_next):
 
 # CORS middleware is already handled by the factory
 
-RATE_LIMIT_THRESHOLD = 100  # requests
-RATE_LIMIT_WINDOW = 60  # seconds
+RATE_LIMIT_THRESHOLD = max(10, int(os.getenv("RATE_LIMIT_THRESHOLD", "100")))  # requests per window
+RATE_LIMIT_WINDOW = max(10, int(os.getenv("RATE_LIMIT_WINDOW", "60")))  # seconds
 
 BAD_USER_AGENTS = [
     "sqlmap",
@@ -410,7 +417,11 @@ async def rate_limit_middleware(request: Request, call_next):
 
     if request_count > RATE_LIMIT_THRESHOLD:
         logger.warning(f"Rate limit exceeded for IP: {ip}")
-        return JSONResponse(status_code=429, content={"detail": "Too Many Requests"})
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too Many Requests"},
+            headers={"Retry-After": str(RATE_LIMIT_WINDOW)},
+        )
 
     response = await call_next(request)
     return response
@@ -937,6 +948,13 @@ async def list_gateway_alerts(current_user: User = Depends(require_capability("a
                 }
                 for a in alerts
             ],
+        }
+    except (ProgrammingError, OperationalError):
+        db.rollback()
+        return {
+            "success": True,
+            "data": [],
+            "warning": "alerts_table_unavailable",
         }
     finally:
         db.close()

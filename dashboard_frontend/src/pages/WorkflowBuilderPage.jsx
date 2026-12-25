@@ -310,7 +310,7 @@ const WorkflowBuilderPage = () => {
     setDagBusy(true);
     try {
       const res = await validateWorkflowDagApi(_toDagPayload());
-      const data = res?.data?.data ?? res?.data ?? {};
+      const data = res?.data?.data ?? res?.data ?? res ?? {};
       if (data.valid) {
         setDagNotice(`DAG valid: ${data.node_count} node(s), ${data.edge_count} edge(s), ${(data.layers || []).length} execution layer(s).`);
       } else {
@@ -339,7 +339,7 @@ const WorkflowBuilderPage = () => {
         run_immediately: true,
         ..._toDagPayload(),
       });
-      const data = res?.data?.data ?? res?.data ?? {};
+      const data = res?.data?.data ?? res?.data ?? res ?? {};
       const tid = data?.task?.id || null;
       setLastRunTaskId(tid);
       setDagNotice(`DAG workflow queued across ${(data.layers || []).length} layer(s).`);

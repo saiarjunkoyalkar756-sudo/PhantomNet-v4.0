@@ -18,7 +18,7 @@ import {
 } from '../services/platform.service';
 
 const unwrapItems = (res) => {
-  const payload = res?.data?.data ?? res?.data ?? {};
+  const payload = res?.data?.data ?? res?.data ?? res ?? {};
   return Array.isArray(payload.items) ? payload.items : [];
 };
 
@@ -105,7 +105,7 @@ export default function MultiAgentWorkspacePage() {
     setFeedback('');
     try {
       const res = await runIntelligenceCycleApi({ query: 'synthetic' });
-      const data = res?.data?.data ?? res?.data ?? {};
+      const data = res?.data?.data ?? res?.data ?? res ?? {};
       setLastCycle(data);
       setFeedback(
         `Intelligence cycle ${data.investigation_id || ''} halted at ${data.status || 'awaiting_approval'} (QA: ${data.qa_gate?.verdict || 'n/a'}, dispatched: ${data.dispatched_count ?? 0}, handoffs: ${data.handoff_count ?? 0}).`,
@@ -124,7 +124,7 @@ export default function MultiAgentWorkspacePage() {
     setFeedback('');
     try {
       const res = await cancelMultiAgentDelegationApi(rootTaskId, { reason: 'Cancelled from Multi-Agent Workspace' });
-      const count = res?.data?.data?.cancelled_count ?? 0;
+      const count = res?.data?.data?.cancelled_count ?? res?.data?.cancelled_count ?? res?.cancelled_count ?? 0;
       setFeedback(`Propagated cancellation across ${count} task(s).`);
       await loadAll();
     } catch (err) {

@@ -101,6 +101,7 @@ api.interceptors.response.use(
     const normalizedError = {
       message: error.response?.data?.error?.message || error.message || 'Network error',
       code: error.response?.data?.error?.code || 'NETWORK_ERROR',
+      status: error.response?.status ?? null,
       request_id: error.response?.data?.request_id || null
     };
 

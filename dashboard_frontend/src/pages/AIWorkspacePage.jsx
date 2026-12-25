@@ -11,6 +11,7 @@ import {
   Send,
   User,
 } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
 import { DemoNotice, PageTitle, StatusBadge } from '@/components/platform/PlatformBadges';
 
@@ -31,6 +32,7 @@ const renderInlineCode = (text) =>
     );
 
 const AIWorkspacePage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const {
     sessions,
     activeSessionId,
@@ -64,7 +66,9 @@ const AIWorkspacePage = () => {
         }
       />
 
-      <DemoNotice message="Messages entered here are appended locally to simulate session history. Live model inference requires a configured backend provider." />
+      {demoMode && (
+        <DemoNotice message="Messages entered here are appended locally to simulate session history. Live model inference requires a configured backend provider." />
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Session History */}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Pause, Play, Plus, Search } from 'lucide-react';
+import useAuthStore from '@/store/authStore';
 import usePlatformStore from '@/store/platformStore';
 import {
   DemoNotice,
@@ -10,6 +11,7 @@ import {
 } from '@/components/platform/PlatformBadges';
 
 const TasksSessionsPage = () => {
+  const demoMode = useAuthStore((s) => s.demoMode);
   const { tasks, toggleTaskPause, setActiveSession } = usePlatformStore();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -40,7 +42,7 @@ const TasksSessionsPage = () => {
         }
       />
 
-      <DemoNotice />
+      {demoMode && <DemoNotice />}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative max-w-sm flex-1">
