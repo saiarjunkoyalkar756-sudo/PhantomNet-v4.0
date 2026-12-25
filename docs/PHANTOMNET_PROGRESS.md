@@ -76,8 +76,14 @@
 - **Limitation:** Linux-specific tests (`test_wazuh_pilot_forwarder.py`, `test_self_hosted_release_preflight.py`, `tests/unit/test_platform_utils.py`, `tests/linux/test_agent_linux.py`) cannot run on Windows and need a Linux host/CI.
 - Next task: Stage 4 (Read-Only Monitoring) requires written authorization listing which systems may be monitored. Stage 5 (Detection Expansion: web exploitation, scanning, data exfiltration, attack-chain correlation) can be built and tested offline using synthetic fixtures only.
 
-## Stage 4 — Read-Only Monitoring (Pending)
-- Continuous Zeek, Suricata, auth, web, firewall ingestion; restarts, duplicates, lag, dropped events, sensor health, shadow mode. *(Blocked on written authorization listing systems that may be monitored.)*
+## Stage 4 — Read-Only Monitoring (Offline Contract Complete — Real Systems Blocked on Written Authorization)
+- Created `backend_api/traffic_intel/shadow_ingestor.py` (`ShadowModeIngestor`, `MonitoringAuthorizationError`, `load_authorized_paths`):
+  - **Fail-closed authorization guard:** refuses to read any path unless a written JSON authorization file sets `"authorized": true` and lists that exact resolved path in `"authorized_log_paths"`.
+  - Persisted byte-offset cursor (handles restarts & log rotation), bounded dedup ring (`5000` hashes), malformed/dropped accounting, lag tracking, sensor health (`healthy`/`degraded`/`stale`), and operator shadow-mode verdict tracking (`true_positive`/`false_positive`/`benign_expected`/`needs_review`).
+  - Strictly `enforcement_enabled=false`, `enforcement_executed=false`, `is_simulated=true`.
+- Created `tests/test_stage4_shadow_ingestor.py` and verified:
+  - `pytest -vv tests/test_stage4_shadow_ingestor.py` -> **`2 passed in 0.79s` (exit `0`)**.
+- **Blocked:** No real system logs may be monitored until you supply a written authorization file listing exact allowed paths/hosts.
 
 ## Stage 5 — Detection Expansion (Offline Synthetic Complete — Independent Held-Out Sets Pending)
 - Created `backend_api/traffic_intel/intrusion_detectors.py` (`DETECTOR_VERSION = "intrusion-detectors-v1.0.0"`, `ai_model_used=False`, `enforcement_enabled=False`, `enforcement_executed=False`, `is_simulated=True`):
