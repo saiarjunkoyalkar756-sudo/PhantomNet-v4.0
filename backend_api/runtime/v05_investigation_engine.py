@@ -359,7 +359,13 @@ async def run_v05_investigation(
     return report
 
 
-async def list_v05_reports(db: AsyncSession, *, tenant_id: UUID, limit: int = 20) -> list[dict[str, Any]]:
+async def list_v05_reports(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
     stmt = (
         select(GraphNodeRow)
         .where(
@@ -368,6 +374,7 @@ async def list_v05_reports(db: AsyncSession, *, tenant_id: UUID, limit: int = 20
             GraphNodeRow.node_type == "v05_investigation_report",
         )
         .order_by(GraphNodeRow.created_at.desc())
+        .offset(max(0, offset))
         .limit(max(1, min(limit, 100)))
     )
     rows = (await db.execute(stmt)).scalars().all()

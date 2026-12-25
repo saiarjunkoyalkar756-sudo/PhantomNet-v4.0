@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   Play,
   RefreshCw,
   Scale,
+  Search,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -34,6 +35,8 @@ const OUTCOME_STYLE = {
   insufficient_evidence: 'border-slate-500/30 bg-slate-500/10 text-slate-300',
 };
 
+const TIMELINE_PAGE_SIZE = 25;
+
 export default function UnifiedInvestigationHub() {
   const [tab, setTab] = useState('overview');
   const [reports, setReports] = useState([]);
@@ -42,8 +45,23 @@ export default function UnifiedInvestigationHub() {
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [evidenceQuery, setEvidenceQuery] = useState('');
+  const [evidencePage, setEvidencePage] = useState(0);
+
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  const tabRefs = useRef({});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError('');
     try {
@@ -51,6 +69,7 @@ export default function UnifiedInvestigationHub() {
         fetchV06ReportsApi({ limit: 20, offset: 0 }),
         fetchV05ReportsApi({ limit: 20 }),
       ]);
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       const v06Items = Array.isArray(unwrap(v06Res).items) ? unwrap(v06Res).items : [];
       const v05Items = Array.isArray(unwrap(v05Res).items) ? unwrap(v05Res).items : [];
       setReports(v06Items);
@@ -59,9 +78,12 @@ export default function UnifiedInvestigationHub() {
         prev && v06Items.some((r) => r.report_id === prev) ? prev : v06Items[0]?.report_id || '',
       );
     } catch (err) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       setError(err?.response?.data?.detail || err?.message || 'Unable to load unified investigation reports.');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -70,31 +92,83 @@ export default function UnifiedInvestigationHub() {
   }, [load]);
 
   const handleRun = async () => {
+    if (running) return;
     setRunning(true);
     setError('');
+    setNotice('');
     try {
       const res = await runV06AnalysisApi({ useLlm: false });
       const created = unwrap(res);
-      if (created?.report_id) setSelectedId(created.report_id);
+      if (mountedRef.current && created?.report_id) {
+        setSelectedId(created.report_id);
+        setNotice(`Offline analysis complete: ${created.report_id} (${created.consensus?.outcome || 'completed'}).`);
+      }
       await load();
     } catch (err) {
-      setError(err?.response?.data?.detail || err?.message || 'Unable to execute offline investigation analysis.');
+      if (mountedRef.current) {
+        setError(err?.response?.data?.detail || err?.message || 'Unable to execute offline investigation analysis.');
+      }
     } finally {
-      setRunning(false);
+      if (mountedRef.current) {
+        setRunning(false);
+      }
     }
   };
 
-  const selected = reports.find((r) => r.report_id === selectedId) || reports[0] || null;
-  const linkedV05 = selected
-    ? v05Reports.find((v) => v.report_id === selected.v05_report_id) || v05Reports[0] || null
-    : null;
+  const handleTabKeyDown = (e, idx) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = TABS.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      const target = TABS[nextIdx];
+      setTab(target.id);
+      tabRefs.current[target.id]?.focus();
+    }
+  };
+
+  const selected = useMemo(
+    () => reports.find((r) => r.report_id === selectedId) || reports[0] || null,
+    [reports, selectedId],
+  );
+  const linkedV05 = useMemo(
+    () =>
+      selected
+        ? v05Reports.find((v) => v.report_id === selected.v05_report_id) || v05Reports[0] || null
+        : null,
+    [selected, v05Reports],
+  );
   const outcome = selected?.consensus?.outcome || 'insufficient_evidence';
-  const agentEntries = Object.entries(selected?.agent_contributions || {});
-  const timeline = Array.isArray(selected?.timeline)
-    ? selected.timeline
-    : Array.isArray(linkedV05?.attack_chain_reconstruction?.timeline)
-      ? linkedV05.attack_chain_reconstruction.timeline
-      : [];
+  const agentEntries = useMemo(
+    () => Object.entries(selected?.agent_contributions || {}),
+    [selected],
+  );
+  const rawTimeline = useMemo(
+    () =>
+      Array.isArray(selected?.timeline)
+        ? selected.timeline
+        : Array.isArray(linkedV05?.attack_chain_reconstruction?.timeline)
+          ? linkedV05.attack_chain_reconstruction.timeline
+          : [],
+    [selected, linkedV05],
+  );
+  const filteredTimeline = useMemo(() => {
+    const q = evidenceQuery.trim().toLowerCase();
+    if (!q) return rawTimeline;
+    return rawTimeline.filter((ev) =>
+      [ev.event_id, ev.source_id, ev.destination_id, ev.provenance, ev.timestamp]
+        .some((v) => String(v || '').toLowerCase().includes(q)),
+    );
+  }, [rawTimeline, evidenceQuery]);
+  const totalPages = Math.max(1, Math.ceil(filteredTimeline.length / TIMELINE_PAGE_SIZE));
+  const safePage = Math.min(evidencePage, totalPages - 1);
+  const pagedTimeline = useMemo(
+    () => filteredTimeline.slice(safePage * TIMELINE_PAGE_SIZE, (safePage + 1) * TIMELINE_PAGE_SIZE),
+    [filteredTimeline, safePage],
+  );
+
   const isDegraded =
     outcome === 'disputed' ||
     (selected?.agent_disagreements || []).some((d) => d.type === 'partial_agent_failure');
@@ -131,7 +205,10 @@ export default function UnifiedInvestigationHub() {
             <select
               aria-label="Select historical investigation report"
               value={selected?.report_id || ''}
-              onChange={(e) => setSelectedId(e.target.value)}
+              onChange={(e) => {
+                setSelectedId(e.target.value);
+                setEvidencePage(0);
+              }}
               className="h-8 rounded-md border border-[var(--soc-line)] bg-[var(--soc-canvas)] px-2 text-xs text-[var(--soc-text)]"
             >
               {reports.map((r) => (
@@ -167,17 +244,24 @@ export default function UnifiedInvestigationHub() {
         aria-label="Unified investigation views"
         className="flex flex-wrap gap-1 border-b border-[var(--soc-line)] pb-2"
       >
-        {TABS.map((t) => {
+        {TABS.map((t, idx) => {
           const Icon = t.icon;
           const active = tab === t.id;
           return (
             <button
               key={t.id}
+              ref={(el) => {
+                tabRefs.current[t.id] = el;
+              }}
+              id={`uih-tab-${t.id}`}
               type="button"
               role="tab"
+              tabIndex={active ? 0 : -1}
               aria-selected={active}
+              aria-controls={`uih-panel-${t.id}`}
               onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--soc-teal)] ${
                 active
                   ? 'border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] text-[var(--pn-active-text)]'
                   : 'border border-transparent text-[var(--soc-muted)] hover:bg-[var(--pn-subtle-fill-hover)] hover:text-[var(--soc-text)]'
@@ -190,6 +274,12 @@ export default function UnifiedInvestigationHub() {
         })}
       </div>
 
+      {notice && (
+        <div role="status" aria-live="polite" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+          {notice}
+        </div>
+      )}
+
       {error && (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
           {error}
@@ -197,14 +287,21 @@ export default function UnifiedInvestigationHub() {
       )}
 
       {loading ? (
-        <div className="py-6 text-center text-xs text-[var(--soc-muted)]">Loading unified investigation reports…</div>
+        <div role="status" aria-live="polite" className="py-6 text-center text-xs text-[var(--soc-muted)]">
+          Loading unified investigation reports…
+        </div>
       ) : !selected ? (
         <div className="rounded-lg border border-dashed border-[var(--soc-line)] p-5 text-center text-xs text-[var(--soc-muted)]">
           No persisted offline investigation reports yet. Replay logs on Traffic Intelligence, then click{' '}
           <strong>Run Offline Analysis</strong>.
         </div>
       ) : (
-        <div className="space-y-4 text-xs">
+        <div
+          id={`uih-panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`uih-tab-${tab}`}
+          className="space-y-4 text-xs"
+        >
           {tab === 'overview' && (
             <div className="space-y-3">
               <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3.5 space-y-2">
@@ -303,9 +400,32 @@ export default function UnifiedInvestigationHub() {
                   Inspect full Evidence Explorer
                 </Link>
               </div>
-              {timeline.length === 0 ? (
+              {rawTimeline.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="relative flex-1 min-w-[180px] max-w-sm">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--soc-faint)]" aria-hidden="true" />
+                    <input
+                      type="text"
+                      aria-label="Filter timeline events"
+                      value={evidenceQuery}
+                      onChange={(e) => {
+                        setEvidenceQuery(e.target.value);
+                        setEvidencePage(0);
+                      }}
+                      placeholder="Filter event ID, host, or provenance…"
+                      className="w-full rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] py-1.5 pl-8 pr-3 text-xs text-[var(--soc-text)]"
+                    />
+                  </div>
+                  <span className="text-[11px] text-[var(--soc-faint)]">
+                    Showing {pagedTimeline.length} of {filteredTimeline.length} event(s)
+                  </span>
+                </div>
+              )}
+              {pagedTimeline.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-[var(--soc-line)] p-4 text-center text-[var(--soc-muted)]">
-                  No timeline events attached to this report.
+                  {rawTimeline.length === 0
+                    ? 'No timeline events attached to this report.'
+                    : 'No timeline events match the current filter.'}
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)]">
@@ -320,7 +440,7 @@ export default function UnifiedInvestigationHub() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--soc-line)]">
-                      {timeline.map((ev) => (
+                      {pagedTimeline.map((ev) => (
                         <tr key={ev.event_id}>
                           <td className="px-3 py-2 soc-mono text-[var(--soc-text)]">{ev.event_id}</td>
                           <td className="px-3 py-2 soc-mono text-[var(--soc-muted)]">{ev.timestamp || 'missing'}</td>
@@ -343,6 +463,29 @@ export default function UnifiedInvestigationHub() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-end gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={safePage === 0}
+                    onClick={() => setEvidencePage((p) => Math.max(0, p - 1))}
+                    className="pn-btn-secondary h-7 px-2.5 text-[11px]"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-[var(--soc-faint)]">
+                    Page {safePage + 1} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage + 1 >= totalPages}
+                    onClick={() => setEvidencePage((p) => Math.min(totalPages - 1, p + 1))}
+                    className="pn-btn-secondary h-7 px-2.5 text-[11px]"
+                  >
+                    Next
+                  </button>
                 </div>
               )}
             </div>

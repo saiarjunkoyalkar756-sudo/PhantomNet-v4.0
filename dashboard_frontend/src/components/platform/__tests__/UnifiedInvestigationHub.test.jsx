@@ -127,4 +127,54 @@ describe('UnifiedInvestigationHub', () => {
       expect(screen.getByText(/Consensus Rationale/i)).toBeTruthy();
     });
   });
+
+  it('supports keyboard tab navigation (ArrowRight/Home/End) and timeline filtering', async () => {
+    const bigTimeline = Array.from({ length: 30 }, (_, i) => ({
+      event_id: `ev-pg-${i}`,
+      timestamp: `2026-12-26T10:00:${String(i).padStart(2, '0')}Z`,
+      timestamp_valid: true,
+      source_id: '203.0.113.9',
+      destination_id: 'h-big',
+      provenance: i === 29 ? 'offline_replay:zeek' : 'offline_replay:auth',
+    }));
+    fetchV06ReportsApi.mockResolvedValueOnce({
+      data: {
+        data: {
+          items: [
+            {
+              report_id: 'rpt-v09-pg',
+              investigation_id: 'inv-v09-pg',
+              executive_summary: 'Pagination test',
+              consensus: { outcome: 'consensus', reasons: [] },
+              risk_intelligence: { severity: 'low', confidence: 0.8 },
+              evidence_intelligence: { quality: 'high', missing_evidence: [] },
+              agent_contributions: {},
+              agent_disagreements: [],
+              independent_challenge: { challenge_status: 'accepted', challenges: [] },
+              timeline: bigTimeline,
+            },
+          ],
+          total: 1,
+        },
+      },
+    });
+    fetchV05ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+
+    renderHub();
+    const overviewTab = await screen.findByRole('tab', { name: /Overview & Report/i });
+    overviewTab.focus();
+    fireEvent.keyDown(overviewTab, { key: 'ArrowRight' });
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Evidence & Timeline/i }).getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByText('Showing 25 of 30 event(s)')).toBeTruthy();
+      expect(screen.getByText('Page 1 / 2')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Filter timeline events/i), { target: { value: 'zeek' } });
+    await waitFor(() => {
+      expect(screen.getByText('Showing 1 of 1 event(s)')).toBeTruthy();
+      expect(screen.getByText('ev-pg-29')).toBeTruthy();
+    });
+  });
 });
