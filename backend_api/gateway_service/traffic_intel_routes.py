@@ -869,3 +869,53 @@ async def post_v13_lifecycle_transition_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return success_response(data=data)
+
+
+@router.get("/v06/reports/{report_id}/copilot")
+async def get_v14_copilot_route(
+    report_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return deterministic offline analyst copilot view and persisted analyst decisions."""
+    from backend_api.runtime.v06_decision_quality import (
+        build_investigation_copilot,
+        get_v06_report,
+        list_copilot_decisions,
+    )
+
+    tid = _tenant_uuid(current_user)
+    report = await get_v06_report(db, tenant_id=tid, report_id=report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="V0.6 decision report not found for this tenant.")
+    copilot = build_investigation_copilot(report)
+    copilot["decisions"] = await list_copilot_decisions(db, tenant_id=tid, report_id=report_id)
+    return success_response(data=copilot)
+
+
+@router.post("/v06/reports/{report_id}/copilot/decisions", status_code=status.HTTP_201_CREATED)
+async def post_v14_copilot_decision_route(
+    report_id: str,
+    payload: dict = Body(...),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record an analyst accept/reject/challenge decision on a copilot recommendation."""
+    from backend_api.runtime.v06_decision_quality import record_copilot_decision
+
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "analyst"))
+    try:
+        record = await record_copilot_decision(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            report_id=report_id,
+            actor=actor,
+            step_id=str(payload.get("step_id") or ""),
+            decision=str(payload.get("decision") or ""),
+            rationale=str(payload.get("rationale") or ""),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(data=record)

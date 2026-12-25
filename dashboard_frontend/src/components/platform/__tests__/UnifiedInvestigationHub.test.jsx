@@ -12,6 +12,8 @@ const fetchV13LifecycleApi = vi.fn(() =>
   Promise.resolve({ data: { data: { current_state: 'open', allowed_next_states: ['investigating', 'reviewed'], revision_count: 0, history: [] } } }),
 );
 const transitionV13LifecycleApi = vi.fn();
+const fetchV14CopilotApi = vi.fn(() => Promise.resolve({ data: { data: null } }));
+const recordV14CopilotDecisionApi = vi.fn();
 
 vi.mock('@/services/platform.service', () => ({
   fetchV06ReportsApi: (...a) => fetchV06ReportsApi(...a),
@@ -21,6 +23,8 @@ vi.mock('@/services/platform.service', () => ({
   createV12AnalystNoteApi: (...a) => createV12AnalystNoteApi(...a),
   fetchV13LifecycleApi: (...a) => fetchV13LifecycleApi(...a),
   transitionV13LifecycleApi: (...a) => transitionV13LifecycleApi(...a),
+  fetchV14CopilotApi: (...a) => fetchV14CopilotApi(...a),
+  recordV14CopilotDecisionApi: (...a) => recordV14CopilotDecisionApi(...a),
 }));
 
 const renderHub = () =>

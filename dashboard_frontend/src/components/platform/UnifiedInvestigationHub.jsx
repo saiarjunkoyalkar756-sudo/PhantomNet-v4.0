@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import AnalystCopilotPanel from '@/components/platform/AnalystCopilotPanel';
 import AnalystReviewNotes from '@/components/platform/AnalystReviewNotes';
 import ReportLifecyclePanel from '@/components/platform/ReportLifecyclePanel';
 import {
@@ -502,6 +503,7 @@ export default function UnifiedInvestigationHub() {
                 </div>
               )}
 
+              <AnalystCopilotPanel reportId={selected.report_id} />
               <ReportLifecyclePanel reportId={selected.report_id} />
               <AnalystReviewNotes reportId={selected.report_id} />
             </div>

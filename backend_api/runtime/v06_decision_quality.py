@@ -49,6 +49,117 @@ ALLOWED_LIFECYCLE_TRANSITIONS: dict[str, set[str]] = {
 }
 ALLOWED_REVIEW_OUTCOMES = {"confirmed", "disputed", "inconclusive", "false_positive"}
 
+V14_COPILOT_DECISION_SCOPE = "v14_copilot_decision"
+ALLOWED_COPILOT_DECISIONS = {"accepted", "rejected", "challenged"}
+
+
+def build_investigation_copilot(report: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically synthesize a grounded analyst copilot view from a V0.6/V0.7 report.
+
+    Strictly offline & non-operational: never executes actions, never promotes hypotheses to facts.
+    """
+    ev_intel = dict(report.get("evidence_intelligence") or {})
+    consensus = dict(report.get("consensus") or {})
+    risk = dict(report.get("risk_intelligence") or {})
+    challenge = dict(report.get("independent_challenge") or {})
+    disagreements = list(report.get("agent_disagreements") or [])
+    agents = dict(report.get("agent_contributions") or {})
+    completed = sum(1 for a in agents.values() if isinstance(a, dict) and a.get("status") == "completed")
+    failed = sum(1 for a in agents.values() if isinstance(a, dict) and a.get("status") == "failed")
+    outcome = str(consensus.get("outcome") or "insufficient_evidence")
+    severity = str(risk.get("severity") or "low")
+    confidence = risk.get("confidence", 0.0)
+
+    narrative = (
+        f"Across {ev_intel.get('total_events', 0)} normalized offline event(s) from "
+        f"{ev_intel.get('independent_source_count', 0)} provenance source(s), "
+        f"{completed} specialist agent(s) completed ({failed} failed). "
+        f"Evidence-weighted consensus is '{outcome}' with severity='{severity}' and "
+        f"heuristic confidence={confidence}. QA challenge status is "
+        f"'{challenge.get('challenge_status') or 'unknown'}'. Simulation-only; zero live enforcement."
+    )
+
+    why_conclusions: list[str] = list(consensus.get("reasons") or [])
+    if failed:
+        why_conclusions.append(f"{failed} specialist agent(s) failed and were isolated from the remaining {completed}.")
+    if disagreements:
+        why_conclusions.append(f"{len(disagreements)} cross-agent disagreement(s) prevented uncontested consensus.")
+    if not why_conclusions:
+        why_conclusions.append("Conclusions derive strictly from deterministic offline rule evaluations.")
+
+    unresolved_questions: list[str] = []
+    for item in ev_intel.get("missing_evidence") or []:
+        unresolved_questions.append(f"Missing context: {item}.")
+    if ev_intel.get("malformed_timestamp_event_ids"):
+        unresolved_questions.append(
+            f"What is the true chronological order for {len(ev_intel['malformed_timestamp_event_ids'])} event(s) with malformed timestamps?"
+        )
+    if challenge.get("challenge_status") == "rejected":
+        unresolved_questions.append("Which independent source records can corroborate or refute the QA-rejected claim(s)?")
+    if not unresolved_questions:
+        unresolved_questions.append("Are additional independent telemetry sources available to verify synthetic observations?")
+
+    separated_hypotheses = [
+        {"hypothesis": str(h), "is_fact": False, "requires_corroboration": True}
+        for h in (report.get("hypotheses") or [])
+    ]
+
+    steps: list[dict[str, Any]] = [
+        {
+            "step_id": "rec-verify-evidence",
+            "action": "Verify supporting and contradicting evidence references in Evidence Explorer.",
+            "rationale": "Ensures every analyst conclusion traces back to raw normalized records.",
+            "operational": False,
+        },
+        {
+            "step_id": "rec-corroborate-sources",
+            "action": "Gather a second independent sanitized log source if only one provenance source exists.",
+            "rationale": "Single-source observations cannot establish independent corroboration.",
+            "operational": False,
+        },
+    ]
+    if challenge.get("challenge_status") == "rejected" or disagreements:
+        steps.append({
+            "step_id": "rec-resolve-dispute",
+            "action": "Manually inspect QA-rejected claims and cross-agent disagreements before closing.",
+            "rationale": "Prevents disputed or unsupported assumptions from entering closure records.",
+            "operational": False,
+        })
+    if ev_intel.get("malformed_timestamp_event_ids"):
+        steps.append({
+            "step_id": "rec-fix-upstream-timestamps",
+            "action": "Inspect upstream export format for events with invalid timestamps (do not silently alter raw records).",
+            "rationale": "Preserves forensic integrity while addressing chronological uncertainty.",
+            "operational": False,
+        })
+
+    return {
+        "report_id": report.get("report_id"),
+        "investigation_id": report.get("investigation_id"),
+        "mode": "deterministic_offline_copilot",
+        "narrative": narrative,
+        "why_conclusions": why_conclusions,
+        "unresolved_questions": unresolved_questions,
+        "separated_hypotheses": separated_hypotheses,
+        "recommended_investigative_steps": steps,
+        "executive_brief": (
+            f"Offline outcome: {outcome.upper()} | Severity: {severity.upper()} | "
+            f"Confidence: {confidence} | Agents: {completed}/{len(agents)} completed | "
+            "No live enforcement executed."
+        ),
+        "technical_summary": (
+            f"fp={report.get('content_fingerprint') or 'n/a'} | "
+            f"events={ev_intel.get('total_events', 0)} | "
+            f"obs_edges={ev_intel.get('observed_relation_count', 0)} | "
+            f"inf_edges={ev_intel.get('inferred_relation_count', 0)} | "
+            f"qa={challenge.get('challenge_status') or 'unknown'} | "
+            f"duplicates={ev_intel.get('duplicate_event_ids', 0)}"
+        ),
+        "is_simulated": True,
+        "enforcement_enabled": False,
+        "enforcement_executed": False,
+    }
+
 
 def _build_evidence_completeness(
     *,
@@ -750,124 +861,6 @@ async def list_v06_reports(
     rows = (await db.execute(stmt)).scalars().all()
     return [dict(r.attributes or {}) for r in rows]
 
-async def get_lifecycle_state(
-    db: AsyncSession,
-    *,
-    tenant_id: UUID,
-    report_id: str,
-) -> dict[str, Any]:
-    """Return current investigation lifecycle state and append-only revision history."""
-    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
-    if report is None:
-        raise LookupError(f"Report '{report_id}' not found for this tenant.")
-
-    stmt = (
-        select(GraphNodeRow)
-        .where(
-            GraphNodeRow.tenant_id == tenant_id,
-            GraphNodeRow.graph_scope == V13_LIFECYCLE_SCOPE,
-            GraphNodeRow.node_type == "v13_lifecycle_decision",
-            GraphNodeRow.node_key.like(f"lc:{report_id}:%"),
-        )
-        .order_by(GraphNodeRow.created_at.asc())
-    )
-    rows = (await db.execute(stmt)).scalars().all()
-    history = sorted([dict(r.attributes or {}) for r in rows], key=lambda h: int(h.get("seq", 0)))
-    latest = history[-1] if history else None
-    return {
-        "report_id": report_id,
-        "investigation_id": report.get("investigation_id"),
-        "current_state": latest["to_state"] if latest else "open",
-        "current_outcome": latest.get("review_outcome") if latest else None,
-        "current_owner": latest.get("owner") if latest else None,
-        "allowed_next_states": sorted(ALLOWED_LIFECYCLE_TRANSITIONS[latest["to_state"] if latest else "open"]),
-        "revision_count": len(history),
-        "history": history,
-        "is_simulated": True,
-        "enforcement_executed": False,
-    }
-
-
-async def record_lifecycle_transition(
-    db: AsyncSession,
-    *,
-    tenant_id: UUID,
-    report_id: str,
-    actor: str,
-    to_state: str,
-    reason: str,
-    review_outcome: str | None = None,
-    owner: str | None = None,
-    evidence_refs: list[str] | None = None,
-    closure_summary: str | None = None,
-) -> dict[str, Any]:
-    """Append an immutable lifecycle decision record (never overwrites prior history)."""
-    cur = await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
-    from_state = cur["current_state"]
-    target = str(to_state or "").strip().lower()
-    if target not in ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()):
-        raise ValueError(
-            f"Invalid transition '{from_state}' -> '{target}'. "
-            f"Allowed: {sorted(ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()))}."
-        )
-    clean_reason = str(reason or "").strip()
-    if not clean_reason:
-        raise ValueError("Decision reason is required for lifecycle transitions.")
-
-    outcome_val = str(review_outcome).strip().lower() if review_outcome else None
-    if outcome_val and outcome_val not in ALLOWED_REVIEW_OUTCOMES:
-        raise ValueError(f"Invalid review_outcome '{outcome_val}'. Allowed: {sorted(ALLOWED_REVIEW_OUTCOMES)}.")
-    if target in {"reviewed", "closed"} and not (outcome_val or cur.get("current_outcome")):
-        raise ValueError(f"review_outcome is required when transitioning to '{target}'.")
-    final_outcome = outcome_val or cur.get("current_outcome")
-
-    clean_closure = str(closure_summary or "").strip()
-    if target == "closed" and not clean_closure:
-        raise ValueError("closure_summary is required when closing an investigation.")
-
-    refs = [str(r).strip() for r in (evidence_refs or []) if str(r).strip()]
-    seq = int(cur["revision_count"]) + 1
-    decision_id = f"dec-{uuid4().hex[:12]}"
-    record: dict[str, Any] = {
-        "decision_id": decision_id,
-        "seq": seq,
-        "report_id": report_id,
-        "investigation_id": cur["investigation_id"],
-        "from_state": from_state,
-        "to_state": target,
-        "review_outcome": final_outcome,
-        "owner": str(owner).strip() if owner else cur.get("current_owner"),
-        "actor": actor,
-        "reason": clean_reason,
-        "evidence_refs": refs,
-        "closure_summary": clean_closure or None,
-        "is_reopen": from_state == "closed" and target == "investigating",
-        "created_at": _utc_iso(),
-        "is_simulated": True,
-        "enforcement_executed": False,
-    }
-    db.add(
-        GraphNodeRow(
-            tenant_id=tenant_id,
-            graph_scope=V13_LIFECYCLE_SCOPE,
-            node_key=f"lc:{report_id}:{seq:04d}:{decision_id}",
-            node_type="v13_lifecycle_decision",
-            label=f"{from_state} -> {target}",
-            evidence_ids=refs or [report_id],
-            attributes=record,
-        )
-    )
-    await ExecutionEventRepository().append_event(
-        db,
-        tenant_id=tenant_id,
-        actor=actor,
-        action="v13_lifecycle.transition",
-        message=f"Lifecycle transition #{seq} on {report_id}: {from_state} -> {target} (outcome={final_outcome})",
-        payload={"decision_id": decision_id, "report_id": report_id, "from_state": from_state, "to_state": target, "enforcement_executed": False},
-    )
-    await db.commit()
-    return await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
-
 
 async def get_v06_report(db: AsyncSession, *, tenant_id: UUID, report_id: str) -> dict[str, Any] | None:
     stmt = select(GraphNodeRow).where(
@@ -1078,3 +1071,82 @@ async def record_lifecycle_transition(
     )
     await db.commit()
     return await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
+
+
+async def list_copilot_decisions(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+) -> list[dict[str, Any]]:
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    stmt = (
+        select(GraphNodeRow)
+        .where(
+            GraphNodeRow.tenant_id == tenant_id,
+            GraphNodeRow.graph_scope == V14_COPILOT_DECISION_SCOPE,
+            GraphNodeRow.node_type == "v14_copilot_decision",
+            GraphNodeRow.node_key.like(f"cop:{report_id}:%"),
+        )
+        .order_by(GraphNodeRow.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [dict(r.attributes or {}) for r in rows]
+
+
+async def record_copilot_decision(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    actor: str,
+    step_id: str,
+    decision: str,
+    rationale: str = "",
+) -> dict[str, Any]:
+    """Persist an analyst accept/reject/challenge decision on a copilot recommendation."""
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    clean_step = str(step_id or "").strip()
+    if not clean_step:
+        raise ValueError("step_id is required.")
+    dec_val = str(decision or "").strip().lower()
+    if dec_val not in ALLOWED_COPILOT_DECISIONS:
+        raise ValueError(f"Invalid decision '{dec_val}'. Allowed: {sorted(ALLOWED_COPILOT_DECISIONS)}.")
+
+    dec_id = f"cpd-{uuid4().hex[:12]}"
+    payload: dict[str, Any] = {
+        "decision_id": dec_id,
+        "report_id": report_id,
+        "step_id": clean_step,
+        "decision": dec_val,
+        "rationale": str(rationale or "").strip(),
+        "actor": actor,
+        "created_at": _utc_iso(),
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+    db.add(
+        GraphNodeRow(
+            tenant_id=tenant_id,
+            graph_scope=V14_COPILOT_DECISION_SCOPE,
+            node_key=f"cop:{report_id}:{dec_id}",
+            node_type="v14_copilot_decision",
+            label=f"Copilot {dec_val} ({clean_step})",
+            evidence_ids=[report_id],
+            attributes=payload,
+        )
+    )
+    await ExecutionEventRepository().append_event(
+        db,
+        tenant_id=tenant_id,
+        actor=actor,
+        action="v14_copilot.decision_recorded",
+        message=f"Analyst {dec_val} copilot step '{clean_step}' on {report_id}",
+        payload={"decision_id": dec_id, "report_id": report_id, "step_id": clean_step, "decision": dec_val, "enforcement_executed": False},
+    )
+    await db.commit()
+    return payload

@@ -308,3 +308,7 @@ export const fetchV13LifecycleApi = (reportId) =>
   api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/lifecycle`);
 export const transitionV13LifecycleApi = (reportId, payload) =>
   api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/lifecycle`, payload);
+export const fetchV14CopilotApi = (reportId) =>
+  api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/copilot`);
+export const recordV14CopilotDecisionApi = (reportId, payload) =>
+  api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/copilot/decisions`, payload);
