@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FileSearch, Plus, RefreshCw, ShieldAlert, CheckCircle2, Sparkles } from 'lucide-react';
+import UnifiedInvestigationHub from '../components/platform/UnifiedInvestigationHub';
 import {
   addInvestigationEntryApi,
   createInvestigationApi,
@@ -155,6 +156,8 @@ export default function InvestigationsWorkspacePage() {
           {feedback}
         </div>
       )}
+
+      <UnifiedInvestigationHub />
 
       <form onSubmit={handleCreate} className="rounded-xl border border-[var(--soc-line)] bg-[var(--soc-card)] p-4">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--soc-text)]">

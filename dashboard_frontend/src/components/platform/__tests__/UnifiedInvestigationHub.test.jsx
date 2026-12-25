@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import UnifiedInvestigationHub from '../UnifiedInvestigationHub';
+
+const fetchV06ReportsApi = vi.fn();
+const fetchV05ReportsApi = vi.fn();
+const runV06AnalysisApi = vi.fn();
+
+vi.mock('@/services/platform.service', () => ({
+  fetchV06ReportsApi: (...a) => fetchV06ReportsApi(...a),
+  fetchV05ReportsApi: (...a) => fetchV05ReportsApi(...a),
+  runV06AnalysisApi: (...a) => runV06AnalysisApi(...a),
+}));
+
+const renderHub = () =>
+  render(
+    <MemoryRouter>
+      <UnifiedInvestigationHub />
+    </MemoryRouter>,
+  );
+
+describe('UnifiedInvestigationHub', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders empty state when no persisted reports exist', async () => {
+    fetchV06ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+    fetchV05ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+    renderHub();
+    await waitFor(() => {
+      expect(screen.getByText(/No persisted offline investigation reports yet/i)).toBeTruthy();
+    });
+  });
+
+  it('renders error alert when API fails', async () => {
+    fetchV06ReportsApi.mockRejectedValueOnce({ response: { data: { detail: 'hub api error' } } });
+    fetchV05ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+    renderHub();
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('hub api error');
+    });
+  });
+
+  it('navigates all 4 tabs and displays evidence quality, agents, disagreements, and QA challenges', async () => {
+    fetchV06ReportsApi.mockResolvedValueOnce({
+      data: {
+        data: {
+          items: [
+            {
+              report_id: 'rpt-v08-1',
+              v05_report_id: 'rpt-v05-1',
+              content_fingerprint: 'deadbeef1234567890abcdef',
+              investigation_id: 'inv-v08-1',
+              executive_summary: 'Unified assessment: disputed',
+              consensus: {
+                outcome: 'disputed',
+                evidence_status: 'findings_disputed',
+                reasons: ['Independent challenge rejected fabricated ref.'],
+              },
+              risk_intelligence: {
+                severity: 'critical',
+                confidence: 0.25,
+                potential_impact: 'high',
+                investigation_priority: 'p1_immediate_review',
+                risk_confidence_explanation: 'Critical severity differs from low confidence due to QA rejection.',
+              },
+              evidence_intelligence: {
+                quality: 'low',
+                observed_relation_count: 2,
+                inferred_relation_count: 3,
+                independent_source_count: 1,
+                duplicate_event_ids: 0,
+                missing_evidence: ['single_source_provenance_only'],
+                malformed_timestamp_event_ids: ['ev-bad-ts'],
+              },
+              agent_contributions: {
+                network_traffic: { status: 'completed', execution_mode: 'deterministic', confidence: 0.8, evidence_references: ['ev-ok'], reasoning_summary: 'Traffic analyzed', limitations: ['offline'] },
+                dns_intelligence: { status: 'failed', execution_mode: 'deterministic', confidence: 0, evidence_references: [], reasoning_summary: 'dns_fail', limitations: ['partial'] },
+              },
+              agent_disagreements: [{ type: 'partial_agent_failure', detail: 'dns_intelligence failed' }],
+              independent_challenge: {
+                challenge_status: 'rejected',
+                challenges: [{ outcome: 'rejected', challenge_type: 'fabricated_evidence_ref', claim_id: 'clm-1', reason: 'unknown id' }],
+              },
+              observed_facts: ['2 offline events'],
+              inferences: ['Outcome: disputed'],
+              hypotheses: ['Credential Access Indicator'],
+              cannot_conclude: ['Cannot claim real-world accuracy.'],
+              timeline: [
+                { event_id: 'ev-ok', timestamp: '2026-12-26T10:00:00Z', timestamp_valid: true, source_id: '203.0.113.1', destination_id: 'h1', provenance: 'offline_replay:auth' },
+                { event_id: 'ev-bad-ts', timestamp: 'bad-ts', timestamp_valid: false, source_id: '203.0.113.1', destination_id: 'h1', provenance: 'offline_replay:auth' },
+              ],
+            },
+          ],
+          total: 1,
+        },
+      },
+    });
+    fetchV05ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+
+    renderHub();
+    await waitFor(() => {
+      expect(screen.getByText(/inv-v08-1/)).toBeTruthy();
+      expect(screen.getByText(/Degraded \/ Disputed/i)).toBeTruthy();
+      expect(screen.getByText(/Cannot claim real-world accuracy/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Evidence & Timeline/i }));
+    await waitFor(() => {
+      expect(screen.getByText('ev-ok')).toBeTruthy();
+      expect(screen.getByText('invalid/missing')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Agent Activity/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/does/i)).toBeTruthy();
+      expect(screen.getByText('network_traffic')).toBeTruthy();
+      expect(screen.getByText('dns_intelligence')).toBeTruthy();
+      expect(screen.getByText(/partial_agent_failure/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /QA & Challenges/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/fabricated_evidence_ref/i)).toBeTruthy();
+      expect(screen.getByText(/Consensus Rationale/i)).toBeTruthy();
+    });
+  });
+});

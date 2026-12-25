@@ -372,17 +372,42 @@ const EvidenceExplorerPage = () => {
               </div>
               <p className="text-[var(--soc-muted)]">{selectedDetail.item.description}</p>
               <div className="space-y-1 border-t border-[var(--soc-line)] pt-2 text-[11px] text-[var(--soc-faint)]">
+                <p>Evidence ID: <span className="font-mono text-[var(--soc-muted)]">{selectedDetail.item.evidence_id}</span></p>
                 <p>Provenance: <span className="text-[var(--soc-muted)]">{selectedDetail.item.provenance}</span></p>
+                <p>Classification: <span className="text-[var(--soc-muted)]">{selectedDetail.item.evidence_type === 'correlation' || selectedDetail.item.evidence_type === 'classification' ? 'inferred' : 'observed'}</span></p>
+                <p>
+                  Timestamp:{' '}
+                  <span className="font-mono text-[var(--soc-muted)]">
+                    {selectedDetail.item.timestamp || 'missing'}
+                  </span>{' '}
+                  <span
+                    className={`rounded border px-1 py-0.5 text-[10px] ${
+                      selectedDetail.item.timestamp && !Number.isNaN(Date.parse(selectedDetail.item.timestamp))
+                        ? 'border-emerald-500/30 text-emerald-300'
+                        : 'border-amber-500/30 text-amber-300'
+                    }`}
+                  >
+                    {selectedDetail.item.timestamp && !Number.isNaN(Date.parse(selectedDetail.item.timestamp)) ? 'valid' : 'invalid/missing'}
+                  </span>
+                </p>
                 <p>Source ref: <span className="font-mono text-[var(--soc-muted)]">{selectedDetail.item.source_ref}</span></p>
                 <p>Integrity: <span className="font-mono text-[var(--soc-muted)]">{selectedDetail.item.integrity_hash}</span></p>
               </div>
-              <Link
-                to={selectedDetail.item.route}
-                className="inline-flex items-center gap-1 font-medium text-[var(--soc-teal)] hover:underline"
-              >
-                Open source view
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  to={selectedDetail.item.route}
+                  className="inline-flex items-center gap-1 font-medium text-[var(--soc-teal)] hover:underline"
+                >
+                  Open source view
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </Link>
+                <Link
+                  to="/investigations"
+                  className="inline-flex items-center gap-1 font-medium text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline"
+                >
+                  Investigation Workspace
+                </Link>
+              </div>
 
               {selectedDetail.related_items?.length > 0 && (
                 <div className="border-t border-[var(--soc-line)] pt-2 space-y-1.5">
