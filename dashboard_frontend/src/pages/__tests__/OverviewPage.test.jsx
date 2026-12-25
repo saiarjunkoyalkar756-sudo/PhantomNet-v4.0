@@ -18,6 +18,7 @@ vi.mock('@/services/platform.service', () => ({
   fetchGovernanceOverviewApi: vi.fn(),
   fetchRuntimeMetricsApi: vi.fn(),
   fetchBudgetSummaryApi: vi.fn(),
+  fetchV06ReportsApi: vi.fn(),
 }));
 
 describe('OverviewPage unified dashboard & live vs demo separation (Phase F)', () => {
@@ -34,6 +35,7 @@ describe('OverviewPage unified dashboard & live vs demo separation (Phase F)', (
     platformService.fetchBudgetSummaryApi.mockResolvedValue({
       data: { data: { tenant_tokens_used: 120, limits: { max_tenant_tokens: 10000 } } },
     });
+    platformService.fetchV06ReportsApi.mockResolvedValue({ data: { data: { items: [] } } });
   });
 
   it('shows real persisted counts across Tasks, Agents, Traffic, Evidence, and Governance without DemoNotice', async () => {

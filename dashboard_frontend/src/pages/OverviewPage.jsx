@@ -38,6 +38,7 @@ import {
   fetchTrafficOverviewApi,
 } from '@/services/platform.service';
 import { DemoNotice, PageTitle, StatusBadge } from '@/components/platform/PlatformBadges';
+import UnifiedIntelligenceBanner from '@/components/platform/UnifiedIntelligenceBanner';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
@@ -257,7 +258,9 @@ const OverviewPage = () => {
       </div>
 
       {!demoMode && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <>
+          <UnifiedIntelligenceBanner />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <MetricCard
             label="Synthetic Traffic Events"
             value={liveLoading ? '—' : (trafficOverview?.total_events ?? 'Unavailable')}
@@ -286,7 +289,8 @@ const OverviewPage = () => {
             accent="#14b8a6"
             to="/decisions"
           />
-        </div>
+          </div>
+        </>
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
