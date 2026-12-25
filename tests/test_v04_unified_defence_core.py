@@ -119,7 +119,18 @@ async def test_v04_core_cross_batch_chain_adversarial_llm_and_persistence() -> N
                 )
                 runs = await list_defence_core_runs(db, tenant_id=tid)
 
-        assert res["core_version"] == "0.4.0"
+        assert res["core_version"] == "0.4.1"
+        assert res["agent_count"] == 9
+        required_agent_fields = {
+            "agent_id", "execution_id", "investigation_id", "status",
+            "findings", "evidence_references", "confidence", "limitations",
+            "reasoning_summary", "duration_ms", "provider", "model", "fallback_used",
+        }
+        for ar in res["agent_results"]:
+            assert required_agent_fields.issubset(ar.keys())
+            assert ar["status"] == "completed"
+            assert ar["investigation_id"] == res["investigation_id"]
+        assert len(res["agent_handoffs"]) == 5
         assert len(res["chains"]) == 1
         assert set(res["chains"][0]["stages"]) == {"reconnaissance", "credential_access", "exfiltration"}
         assert res["risk_assessment"]["risk_tier"] == "critical"
@@ -166,7 +177,7 @@ async def test_v04_core_api_benign_and_tenant_isolation() -> None:
             res = await client.post("/api/platform/traffic-intelligence/core/analyze")
             assert res.status_code == 201
             data = res.json()["data"]
-            assert data["core_version"] == "0.4.0"
+            assert data["core_version"] == "0.4.1"
             assert data["findings"] == []
             assert data["chains"] == []
             assert data["proposals"] == []
@@ -176,3 +187,34 @@ async def test_v04_core_api_benign_and_tenant_isolation() -> None:
             assert data["enforcement_executed"] is False
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_v04_partial_failure_isolation_and_duplicate_dispatch_guard() -> None:
+    tid = uuid4()
+    evs = [
+        _ev(tid, f"pf-{i}", f"2026-12-25T10:00:0{i}Z", "198.51.100.7", "srv-pf", meta={"dest_port": 300 + i})
+        for i in range(9)
+    ]
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    try:
+        with patch("backend_api.runtime.defence_core.analyze_dns_metadata", side_effect=RuntimeError("dns_boom")):
+            async with sessions() as db:
+                res = await run_unified_defence_core(db, tenant_id=tid, events=evs, use_llm=False)
+
+        by_agent = {a["agent_id"]: a for a in res["agent_results"]}
+        assert by_agent["dns_intelligence"]["status"] == "failed"
+        assert by_agent["dns_intelligence"]["execution_mode"] == "failed"
+        assert any("dns_boom" in lim for lim in by_agent["dns_intelligence"]["limitations"])
+        # Other agents still completed cleanly and preserved findings
+        assert by_agent["network_traffic"]["status"] == "completed"
+        assert by_agent["network_correlation"]["status"] == "completed"
+        assert len(res["findings"]) == 1
+        assert res["findings"][0]["label"] == "port_scan_burst"
+    finally:
+        await engine.dispose()
+
