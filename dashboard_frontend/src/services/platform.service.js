@@ -304,3 +304,7 @@ export const fetchV12AnalystNotesApi = (reportId, params = {}) =>
   api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/notes`, { params });
 export const createV12AnalystNoteApi = (reportId, payload) =>
   api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/notes`, payload);
+export const fetchV13LifecycleApi = (reportId) =>
+  api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/lifecycle`);
+export const transitionV13LifecycleApi = (reportId, payload) =>
+  api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/lifecycle`, payload);

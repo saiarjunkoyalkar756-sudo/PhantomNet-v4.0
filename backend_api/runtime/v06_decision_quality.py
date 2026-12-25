@@ -39,6 +39,16 @@ V06_REPORT_SCOPE = "v06_decision_report"
 V12_ANALYST_NOTE_SCOPE = "v12_analyst_note"
 ALLOWED_REVIEW_STATUSES = {"needs_review", "verified_offline", "false_positive", "escalated"}
 
+V13_LIFECYCLE_SCOPE = "v13_lifecycle_decision"
+LIFECYCLE_STATES = ("open", "investigating", "reviewed", "closed")
+ALLOWED_LIFECYCLE_TRANSITIONS: dict[str, set[str]] = {
+    "open": {"investigating", "reviewed"},
+    "investigating": {"reviewed", "open"},
+    "reviewed": {"investigating", "closed"},
+    "closed": {"investigating"},  # explicit reopen without overwriting history
+}
+ALLOWED_REVIEW_OUTCOMES = {"confirmed", "disputed", "inconclusive", "false_positive"}
+
 
 def _build_evidence_completeness(
     *,
@@ -740,6 +750,124 @@ async def list_v06_reports(
     rows = (await db.execute(stmt)).scalars().all()
     return [dict(r.attributes or {}) for r in rows]
 
+async def get_lifecycle_state(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+) -> dict[str, Any]:
+    """Return current investigation lifecycle state and append-only revision history."""
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+
+    stmt = (
+        select(GraphNodeRow)
+        .where(
+            GraphNodeRow.tenant_id == tenant_id,
+            GraphNodeRow.graph_scope == V13_LIFECYCLE_SCOPE,
+            GraphNodeRow.node_type == "v13_lifecycle_decision",
+            GraphNodeRow.node_key.like(f"lc:{report_id}:%"),
+        )
+        .order_by(GraphNodeRow.created_at.asc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    history = sorted([dict(r.attributes or {}) for r in rows], key=lambda h: int(h.get("seq", 0)))
+    latest = history[-1] if history else None
+    return {
+        "report_id": report_id,
+        "investigation_id": report.get("investigation_id"),
+        "current_state": latest["to_state"] if latest else "open",
+        "current_outcome": latest.get("review_outcome") if latest else None,
+        "current_owner": latest.get("owner") if latest else None,
+        "allowed_next_states": sorted(ALLOWED_LIFECYCLE_TRANSITIONS[latest["to_state"] if latest else "open"]),
+        "revision_count": len(history),
+        "history": history,
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+
+
+async def record_lifecycle_transition(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    actor: str,
+    to_state: str,
+    reason: str,
+    review_outcome: str | None = None,
+    owner: str | None = None,
+    evidence_refs: list[str] | None = None,
+    closure_summary: str | None = None,
+) -> dict[str, Any]:
+    """Append an immutable lifecycle decision record (never overwrites prior history)."""
+    cur = await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
+    from_state = cur["current_state"]
+    target = str(to_state or "").strip().lower()
+    if target not in ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()):
+        raise ValueError(
+            f"Invalid transition '{from_state}' -> '{target}'. "
+            f"Allowed: {sorted(ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()))}."
+        )
+    clean_reason = str(reason or "").strip()
+    if not clean_reason:
+        raise ValueError("Decision reason is required for lifecycle transitions.")
+
+    outcome_val = str(review_outcome).strip().lower() if review_outcome else None
+    if outcome_val and outcome_val not in ALLOWED_REVIEW_OUTCOMES:
+        raise ValueError(f"Invalid review_outcome '{outcome_val}'. Allowed: {sorted(ALLOWED_REVIEW_OUTCOMES)}.")
+    if target in {"reviewed", "closed"} and not (outcome_val or cur.get("current_outcome")):
+        raise ValueError(f"review_outcome is required when transitioning to '{target}'.")
+    final_outcome = outcome_val or cur.get("current_outcome")
+
+    clean_closure = str(closure_summary or "").strip()
+    if target == "closed" and not clean_closure:
+        raise ValueError("closure_summary is required when closing an investigation.")
+
+    refs = [str(r).strip() for r in (evidence_refs or []) if str(r).strip()]
+    seq = int(cur["revision_count"]) + 1
+    decision_id = f"dec-{uuid4().hex[:12]}"
+    record: dict[str, Any] = {
+        "decision_id": decision_id,
+        "seq": seq,
+        "report_id": report_id,
+        "investigation_id": cur["investigation_id"],
+        "from_state": from_state,
+        "to_state": target,
+        "review_outcome": final_outcome,
+        "owner": str(owner).strip() if owner else cur.get("current_owner"),
+        "actor": actor,
+        "reason": clean_reason,
+        "evidence_refs": refs,
+        "closure_summary": clean_closure or None,
+        "is_reopen": from_state == "closed" and target == "investigating",
+        "created_at": _utc_iso(),
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+    db.add(
+        GraphNodeRow(
+            tenant_id=tenant_id,
+            graph_scope=V13_LIFECYCLE_SCOPE,
+            node_key=f"lc:{report_id}:{seq:04d}:{decision_id}",
+            node_type="v13_lifecycle_decision",
+            label=f"{from_state} -> {target}",
+            evidence_ids=refs or [report_id],
+            attributes=record,
+        )
+    )
+    await ExecutionEventRepository().append_event(
+        db,
+        tenant_id=tenant_id,
+        actor=actor,
+        action="v13_lifecycle.transition",
+        message=f"Lifecycle transition #{seq} on {report_id}: {from_state} -> {target} (outcome={final_outcome})",
+        payload={"decision_id": decision_id, "report_id": report_id, "from_state": from_state, "to_state": target, "enforcement_executed": False},
+    )
+    await db.commit()
+    return await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
+
 
 async def get_v06_report(db: AsyncSession, *, tenant_id: UUID, report_id: str) -> dict[str, Any] | None:
     stmt = select(GraphNodeRow).where(
@@ -831,3 +959,122 @@ async def list_analyst_notes(
     )
     rows = (await db.execute(stmt)).scalars().all()
     return [dict(r.attributes or {}) for r in rows]
+
+
+async def get_lifecycle_state(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+) -> dict[str, Any]:
+    """Return current investigation lifecycle state and append-only revision history."""
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+
+    stmt = (
+        select(GraphNodeRow)
+        .where(
+            GraphNodeRow.tenant_id == tenant_id,
+            GraphNodeRow.graph_scope == V13_LIFECYCLE_SCOPE,
+            GraphNodeRow.node_type == "v13_lifecycle_decision",
+            GraphNodeRow.node_key.like(f"lc:{report_id}:%"),
+        )
+        .order_by(GraphNodeRow.created_at.asc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    history = sorted([dict(r.attributes or {}) for r in rows], key=lambda h: int(h.get("seq", 0)))
+    latest = history[-1] if history else None
+    return {
+        "report_id": report_id,
+        "investigation_id": report.get("investigation_id"),
+        "current_state": latest["to_state"] if latest else "open",
+        "current_outcome": latest.get("review_outcome") if latest else None,
+        "current_owner": latest.get("owner") if latest else None,
+        "allowed_next_states": sorted(ALLOWED_LIFECYCLE_TRANSITIONS[latest["to_state"] if latest else "open"]),
+        "revision_count": len(history),
+        "history": history,
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+
+
+async def record_lifecycle_transition(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    actor: str,
+    to_state: str,
+    reason: str,
+    review_outcome: str | None = None,
+    owner: str | None = None,
+    evidence_refs: list[str] | None = None,
+    closure_summary: str | None = None,
+) -> dict[str, Any]:
+    """Append an immutable lifecycle decision record (never overwrites prior history)."""
+    cur = await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)
+    from_state = cur["current_state"]
+    target = str(to_state or "").strip().lower()
+    if target not in ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()):
+        raise ValueError(
+            f"Invalid transition '{from_state}' -> '{target}'. "
+            f"Allowed: {sorted(ALLOWED_LIFECYCLE_TRANSITIONS.get(from_state, set()))}."
+        )
+    clean_reason = str(reason or "").strip()
+    if not clean_reason:
+        raise ValueError("Decision reason is required for lifecycle transitions.")
+
+    outcome_val = str(review_outcome).strip().lower() if review_outcome else None
+    if outcome_val and outcome_val not in ALLOWED_REVIEW_OUTCOMES:
+        raise ValueError(f"Invalid review_outcome '{outcome_val}'. Allowed: {sorted(ALLOWED_REVIEW_OUTCOMES)}.")
+    if target in {"reviewed", "closed"} and not (outcome_val or cur.get("current_outcome")):
+        raise ValueError(f"review_outcome is required when transitioning to '{target}'.")
+    final_outcome = outcome_val or cur.get("current_outcome")
+
+    clean_closure = str(closure_summary or "").strip()
+    if target == "closed" and not clean_closure:
+        raise ValueError("closure_summary is required when closing an investigation.")
+
+    refs = [str(r).strip() for r in (evidence_refs or []) if str(r).strip()]
+    seq = int(cur["revision_count"]) + 1
+    decision_id = f"dec-{uuid4().hex[:12]}"
+    record: dict[str, Any] = {
+        "decision_id": decision_id,
+        "seq": seq,
+        "report_id": report_id,
+        "investigation_id": cur["investigation_id"],
+        "from_state": from_state,
+        "to_state": target,
+        "review_outcome": final_outcome,
+        "owner": str(owner).strip() if owner else cur.get("current_owner"),
+        "actor": actor,
+        "reason": clean_reason,
+        "evidence_refs": refs,
+        "closure_summary": clean_closure or None,
+        "is_reopen": from_state == "closed" and target == "investigating",
+        "created_at": _utc_iso(),
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+    db.add(
+        GraphNodeRow(
+            tenant_id=tenant_id,
+            graph_scope=V13_LIFECYCLE_SCOPE,
+            node_key=f"lc:{report_id}:{seq:04d}:{decision_id}",
+            node_type="v13_lifecycle_decision",
+            label=f"{from_state} -> {target}",
+            evidence_ids=refs or [report_id],
+            attributes=record,
+        )
+    )
+    await ExecutionEventRepository().append_event(
+        db,
+        tenant_id=tenant_id,
+        actor=actor,
+        action="v13_lifecycle.transition",
+        message=f"Lifecycle transition #{seq} on {report_id}: {from_state} -> {target} (outcome={final_outcome})",
+        payload={"decision_id": decision_id, "report_id": report_id, "from_state": from_state, "to_state": target, "enforcement_executed": False},
+    )
+    await db.commit()
+    return await get_lifecycle_state(db, tenant_id=tenant_id, report_id=report_id)

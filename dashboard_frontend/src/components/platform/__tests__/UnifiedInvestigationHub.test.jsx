@@ -8,6 +8,10 @@ const fetchV05ReportsApi = vi.fn();
 const runV06AnalysisApi = vi.fn();
 const fetchV12AnalystNotesApi = vi.fn(() => Promise.resolve({ data: { data: { items: [] } } }));
 const createV12AnalystNoteApi = vi.fn();
+const fetchV13LifecycleApi = vi.fn(() =>
+  Promise.resolve({ data: { data: { current_state: 'open', allowed_next_states: ['investigating', 'reviewed'], revision_count: 0, history: [] } } }),
+);
+const transitionV13LifecycleApi = vi.fn();
 
 vi.mock('@/services/platform.service', () => ({
   fetchV06ReportsApi: (...a) => fetchV06ReportsApi(...a),
@@ -15,6 +19,8 @@ vi.mock('@/services/platform.service', () => ({
   runV06AnalysisApi: (...a) => runV06AnalysisApi(...a),
   fetchV12AnalystNotesApi: (...a) => fetchV12AnalystNotesApi(...a),
   createV12AnalystNoteApi: (...a) => createV12AnalystNoteApi(...a),
+  fetchV13LifecycleApi: (...a) => fetchV13LifecycleApi(...a),
+  transitionV13LifecycleApi: (...a) => transitionV13LifecycleApi(...a),
 }));
 
 const renderHub = () =>

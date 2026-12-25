@@ -20,6 +20,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import AnalystReviewNotes from '@/components/platform/AnalystReviewNotes';
+import ReportLifecyclePanel from '@/components/platform/ReportLifecyclePanel';
 import {
   fetchV05ReportsApi,
   fetchV06ReportsApi,
@@ -501,6 +502,7 @@ export default function UnifiedInvestigationHub() {
                 </div>
               )}
 
+              <ReportLifecyclePanel reportId={selected.report_id} />
               <AnalystReviewNotes reportId={selected.report_id} />
             </div>
           )}

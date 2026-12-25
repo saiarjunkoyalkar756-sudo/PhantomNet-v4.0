@@ -822,3 +822,50 @@ async def create_v12_analyst_note_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return success_response(data=record)
+
+
+@router.get("/v06/reports/{report_id}/lifecycle")
+async def get_v13_lifecycle_route(
+    report_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fetch current investigation lifecycle state and append-only decision history."""
+    from backend_api.runtime.v06_decision_quality import get_lifecycle_state
+
+    try:
+        data = await get_lifecycle_state(db, tenant_id=_tenant_uuid(current_user), report_id=report_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data=data)
+
+
+@router.post("/v06/reports/{report_id}/lifecycle", status_code=status.HTTP_201_CREATED)
+async def post_v13_lifecycle_transition_route(
+    report_id: str,
+    payload: dict = Body(...),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Append an immutable investigation lifecycle transition decision."""
+    from backend_api.runtime.v06_decision_quality import record_lifecycle_transition
+
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "analyst"))
+    try:
+        data = await record_lifecycle_transition(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            report_id=report_id,
+            actor=actor,
+            to_state=str(payload.get("to_state") or ""),
+            reason=str(payload.get("reason") or ""),
+            review_outcome=payload.get("review_outcome"),
+            owner=payload.get("owner"),
+            evidence_refs=payload.get("evidence_refs"),
+            closure_summary=payload.get("closure_summary"),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(data=data)
