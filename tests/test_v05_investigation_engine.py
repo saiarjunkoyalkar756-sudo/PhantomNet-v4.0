@@ -112,6 +112,8 @@ async def test_v05_full_investigation_lifecycle_and_restart_persistence(tmp_path
     assert rpt["attack_chain_reconstruction"]["total_span_seconds"] > 0
     assert rpt["evidence_graph"]["node_count"] > 10
     assert rpt["evidence_graph"]["edge_count"] > 10
+    kinds = {e["relation_kind"] for e in rpt["evidence_graph"]["edges"]}
+    assert kinds == {"observed", "inferred"}
     # Single suspicious web URI flagged as false-positive/indicator note
     fp_types = [n["type"] for n in rpt["contradiction_analysis"]["false_positive_notes"]]
     assert "single_event_web_probe" in fp_types
@@ -141,3 +143,46 @@ async def test_v05_full_investigation_lifecycle_and_restart_persistence(tmp_path
             assert (await client.get("/api/platform/traffic-intelligence/v05/reports")).json()["data"]["total"] == 0
     finally:
         await eng2.dispose()
+
+
+def test_v05_reconstruction_handles_missing_and_invalid_timestamps() -> None:
+    from backend_api.runtime.v05_investigation_engine import build_attack_chain_reconstruction
+    from backend_api.traffic_intel.models import NormalizedTrafficEvent
+
+    tid = uuid4()
+    evs = [
+        NormalizedTrafficEvent(
+            event_id="ts-bad",
+            tenant_id=tid,
+            timestamp="not-a-timestamp",
+            source_id="198.51.100.1",
+            destination_id="h1",
+            protocol_label="TCP",
+            event_category="connection",
+            direction="inbound",
+            metadata={},
+            is_synthetic=True,
+            provenance="test",
+            scenario="ts_edge",
+        ),
+        NormalizedTrafficEvent(
+            event_id="ts-ok",
+            tenant_id=tid,
+            timestamp="2026-12-25T10:00:00Z",
+            source_id="198.51.100.1",
+            destination_id="h1",
+            protocol_label="TCP",
+            event_category="connection",
+            direction="inbound",
+            metadata={},
+            is_synthetic=True,
+            provenance="test",
+            scenario="ts_edge",
+        ),
+    ]
+    rec = build_attack_chain_reconstruction(evs, [], [])
+    assert [t["event_id"] for t in rec["timeline"]] == ["ts-ok", "ts-bad"]
+    assert rec["timestamp_warnings"] == ["ts-bad"]
+    assert rec["timeline"][1]["delta_seconds"] is None
+    assert rec["timeline"][1]["timestamp_valid"] is False
+

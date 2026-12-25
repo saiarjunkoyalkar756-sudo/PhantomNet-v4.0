@@ -43,11 +43,16 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _parse_ts(value: str) -> datetime:
-    raw = (value or "").strip()
+def _safe_parse_ts(value: Any) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
-    dt = datetime.fromisoformat(raw)
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
@@ -58,19 +63,33 @@ def build_attack_chain_reconstruction(
     findings: list[dict[str, Any]],
     chains: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Chronologically reconstruct temporal correlation & attack-chain stages."""
-    ordered = sorted(events, key=lambda e: (_parse_ts(e.timestamp), e.event_id))
+    """Chronologically reconstruct temporal correlation & attack-chain stages.
+
+    Handles missing or malformed timestamps without crashing (sorting them last
+    and recording `timestamp_warnings`).
+    """
+    parsed_pairs = [(e, _safe_parse_ts(e.timestamp)) for e in events]
+    ordered_pairs = sorted(
+        parsed_pairs,
+        key=lambda p: (p[1] is None, p[1] or datetime.max.replace(tzinfo=timezone.utc), p[0].event_id),
+    )
     evidence_ids = {eid for f in findings for eid in f.get("supporting_event_ids", [])}
-    relevant = [e for e in ordered if e.event_id in evidence_ids] if evidence_ids else ordered[:25]
+    relevant_pairs = [p for p in ordered_pairs if p[0].event_id in evidence_ids] if evidence_ids else ordered_pairs[:25]
 
     timeline: list[dict[str, Any]] = []
+    timestamp_warnings: list[str] = []
     prev_dt: datetime | None = None
-    for ev in relevant:
-        cur_dt = _parse_ts(ev.timestamp)
-        delta = round((cur_dt - prev_dt).total_seconds(), 2) if prev_dt is not None else 0.0
+    for ev, cur_dt in relevant_pairs:
+        if cur_dt is None:
+            timestamp_warnings.append(ev.event_id)
+            delta: float | None = None
+        else:
+            delta = round((cur_dt - prev_dt).total_seconds(), 2) if prev_dt is not None else 0.0
+            prev_dt = cur_dt
         timeline.append({
             "event_id": ev.event_id,
-            "timestamp": ev.timestamp,
+            "timestamp": ev.timestamp or None,
+            "timestamp_valid": cur_dt is not None,
             "delta_seconds": delta,
             "source_id": ev.source_id,
             "destination_id": ev.destination_id,
@@ -78,7 +97,6 @@ def build_attack_chain_reconstruction(
             "outcome": (ev.metadata or {}).get("outcome") or (ev.metadata or {}).get("firewall_action") or ev.event_category,
             "provenance": ev.provenance,
         })
-        prev_dt = cur_dt
 
     reconstructed_stages: list[dict[str, Any]] = []
     for ch in chains:
@@ -93,15 +111,13 @@ def build_attack_chain_reconstruction(
                 "supporting_event_ids": sorted({eid for f in stage_findings for eid in f.get("supporting_event_ids", [])}),
             })
 
-    total_span = (
-        round((_parse_ts(relevant[-1].timestamp) - _parse_ts(relevant[0].timestamp)).total_seconds(), 2)
-        if len(relevant) >= 2
-        else 0.0
-    )
+    valid_dts = [dt for _, dt in relevant_pairs if dt is not None]
+    total_span = round((valid_dts[-1] - valid_dts[0]).total_seconds(), 2) if len(valid_dts) >= 2 else 0.0
     return {
         "timeline": timeline,
         "event_count": len(timeline),
         "total_span_seconds": total_span,
+        "timestamp_warnings": timestamp_warnings,
         "chain_count": len(chains),
         "reconstructed_stages": reconstructed_stages,
         "is_synthetic_hypothesis": True,
@@ -130,31 +146,31 @@ def build_evidence_intelligence_graph(
     for f in findings:
         fid = f["finding_id"]
         _add_node(fid, f["label"], "finding", severity=f.get("severity"), stage=f.get("stage"))
-        edges.append({"source": investigation_id, "target": fid, "label": "contains_finding"})
+        edges.append({"source": investigation_id, "target": fid, "label": "contains_finding", "relation_kind": "inferred"})
         src = f.get("source_id")
         dst = f.get("destination_id")
         if src:
             _add_node(f"asset:{src}", src, "asset")
-            edges.append({"source": f"asset:{src}", "target": fid, "label": "source_of"})
+            edges.append({"source": f"asset:{src}", "target": fid, "label": "source_of", "relation_kind": "observed"})
         if dst:
             _add_node(f"asset:{dst}", dst, "asset")
-            edges.append({"source": fid, "target": f"asset:{dst}", "label": "targets"})
+            edges.append({"source": fid, "target": f"asset:{dst}", "label": "targets", "relation_kind": "observed"})
         for eid in (f.get("supporting_event_ids") or [])[:10]:
             if eid in events_by_id:
                 _add_node(eid, eid, "evidence", timestamp=events_by_id[eid].timestamp)
-                edges.append({"source": eid, "target": fid, "label": "supports"})
+                edges.append({"source": eid, "target": fid, "label": "supports", "relation_kind": "observed"})
 
     for ch in chains:
         cid = ch["chain_id"]
         _add_node(cid, f"chain:{ch.get('severity')}", "chain", stages=ch.get("stages"))
-        edges.append({"source": investigation_id, "target": cid, "label": "reconstructs_chain"})
+        edges.append({"source": investigation_id, "target": cid, "label": "reconstructs_chain", "relation_kind": "inferred"})
         for fid in ch.get("finding_ids", []):
-            edges.append({"source": fid, "target": cid, "label": "belongs_to_chain"})
+            edges.append({"source": fid, "target": cid, "label": "belongs_to_chain", "relation_kind": "inferred"})
 
     for ar in agent_results:
         aid = f"agent:{ar['agent_id']}"
         _add_node(aid, ar["agent_id"], "agent", status=ar["status"], mode=ar.get("execution_mode"))
-        edges.append({"source": aid, "target": investigation_id, "label": f"analyzed:{ar['status']}"})
+        edges.append({"source": aid, "target": investigation_id, "label": f"analyzed:{ar['status']}", "relation_kind": "inferred"})
 
     return {
         "nodes": list(nodes.values()),
