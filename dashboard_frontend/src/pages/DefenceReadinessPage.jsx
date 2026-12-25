@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import AIDefenceEnginePanel from '../components/platform/AIDefenceEnginePanel';
+import DefenceCorePanel from '../components/platform/DefenceCorePanel';
 import SshIncidentsPanel from '../components/platform/SshIncidentsPanel';
 import {
   evaluateDetectionsApi,
@@ -285,6 +286,7 @@ const DefenceReadinessPage = () => {
               </div>
             ))}
           </div>
+          <DefenceCorePanel />
           <AIDefenceEnginePanel />
           <SshIncidentsPanel />
         </div>

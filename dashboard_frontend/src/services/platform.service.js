@@ -282,3 +282,9 @@ export const rollbackSshIncidentApi = (incidentId) =>
   api.post(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/rollback`, {});
 export const fetchSshIncidentAuditApi = (incidentId) =>
   api.get(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/audit`);
+
+// V0.4.2: Unified 9-Agent Defence Core (Simulation-Only)
+export const runDefenceCoreApi = ({ useLlm = false } = {}) =>
+  api.post(`/platform/traffic-intelligence/core/analyze?use_llm=${useLlm ? 'true' : 'false'}`, {});
+export const fetchDefenceCoreRunsApi = (params = {}) =>
+  api.get('/platform/traffic-intelligence/core/runs', { params });

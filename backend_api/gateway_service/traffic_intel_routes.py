@@ -643,3 +643,24 @@ async def run_unified_core_route(
     actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
     result = await run_unified_defence_core(db, tenant_id=tid, events=events, actor=actor, use_llm=use_llm)
     return success_response(data=result)
+
+
+@router.get("/core/runs")
+async def list_unified_core_runs_route(
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """List persisted V0.4.1 9-agent defence-core runs for the authenticated tenant."""
+    from backend_api.runtime.defence_core import list_defence_core_runs
+
+    items = await list_defence_core_runs(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(
+        data={
+            "items": items,
+            "total": len(items),
+            "enforcement_enabled": False,
+            "enforcement_executed": False,
+            "is_simulated": True,
+        }
+    )
