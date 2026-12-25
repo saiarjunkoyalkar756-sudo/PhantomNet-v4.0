@@ -38,7 +38,9 @@ from backend_api.runtime.intelligence_engine import run_autonomous_intelligence_
 from backend_api.shared.database import GraphNodeRow
 from backend_api.shared.execution_event_repository import ExecutionEventRepository
 from backend_api.traffic_intel.fixtures import generate_synthetic_dataset
+from backend_api.traffic_intel.models import NormalizedTrafficEvent
 from backend_api.traffic_intel.pipeline import classify_events, correlate_events, normalize_event
+from backend_api.traffic_intel.ssh_detection import SshDetectionConfig, detect_ssh_incidents, validate_incident_claims
 
 DEFENCE_ENGINE_VERSION = "1.0.0"
 DEFENCE_ENGINE_SCOPE = "ai_defence_engine_run"
@@ -315,11 +317,20 @@ async def run_ai_defence_cycle(
     actor: str = "ai_defence_engine",
     use_llm: bool = False,
     expected_review_required: bool = True,
+    ssh_events: list[NormalizedTrafficEvent] | None = None,
+    ssh_prior_events: list[NormalizedTrafficEvent] | None = None,
+    ssh_config: SshDetectionConfig | None = None,
+    ssh_extra_claims: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute the full 13-stage simulation-only AI Defence Engine cycle.
 
-    Reuses `traffic_intel` pipeline and `run_autonomous_intelligence_cycle`
-    and persists an immutable run summary in `GraphNodeRow(graph_scope='ai_defence_engine_run')`.
+    Reuses `traffic_intel` pipeline, deterministic `ssh_detection` (when SSH
+    events are provided), and `run_autonomous_intelligence_cycle` and persists
+    an immutable run summary in `GraphNodeRow(graph_scope='ai_defence_engine_run')`.
+
+    Rules decide detection; QA (`validate_incident_claims`) decides claim
+    validity; optional LLM output only explains findings and can NEVER override
+    QA or human approval.
     """
     run_id = f"def-{uuid4().hex[:12]}"
     completed_stages: list[str] = []
@@ -332,6 +343,27 @@ async def run_ai_defence_cycle(
     correlations = correlate_events(normalized, window_seconds=300)
     classifications, pipeline_evidence = classify_events(normalized, correlations)
     completed_stages.extend(["detection", "correlation"])
+
+    # Deterministic SSH rule-based detection (rules decide; LLM never overrides)
+    ssh_result: dict[str, Any] | None = None
+    ssh_qa_verdict: str | None = None
+    ssh_evidence_refs: list[str] = []
+    if ssh_events is not None or ssh_prior_events is not None:
+        ssh_result = detect_ssh_incidents(
+            list(ssh_events or []),
+            prior_events=list(ssh_prior_events or []),
+            config=ssh_config,
+            extra_claims=ssh_extra_claims,
+        )
+        for inc in ssh_result["incidents"]:
+            ssh_evidence_refs.extend(inc["supporting_event_ids"])
+        # Re-verify every incident's claims independently with content-checked QA
+        all_ssh = {e.event_id: e for e in list(ssh_prior_events or []) + list(ssh_events or [])}
+        all_claims = [c for inc in ssh_result["incidents"] for c in inc.get("claims", [])]
+        if all_claims:
+            recheck = validate_incident_claims(all_claims, all_ssh, config=ssh_config)
+            ssh_qa_verdict = recheck["verdict"]
+            ssh_result["qa_recheck"] = recheck
 
     cls_dicts = [c.model_dump(mode="json") for c in classifications]
     pipeline_ev_refs = [ev.evidence_id for ev in pipeline_evidence]
@@ -347,12 +379,19 @@ async def run_ai_defence_cycle(
     )
     completed_stages.extend(["investigation", "evidence_analysis", "multi_agent_reasoning"])
 
-    evidence_refs = list(dict.fromkeys([*list(intel.get("evidence_refs") or []), *pipeline_ev_refs]))
+    evidence_refs = list(dict.fromkeys([*list(intel.get("evidence_refs") or []), *pipeline_ev_refs, *ssh_evidence_refs]))
     if not evidence_refs:
         evidence_refs = [ev.event_id for ev in normalized[:5]]
     qa_gate = dict(intel.get("qa_gate") or {})
     qa_verdict = str(qa_gate.get("verdict") or "pass")
-    contradictions_count = int(qa_gate.get("contradictions_present", False))
+    if ssh_qa_verdict == "reject":
+        qa_verdict = "reject"
+        qa_gate["verdict"] = "reject"
+        reasons = list(qa_gate.get("rejection_reasons") or [])
+        if "ssh_content_qa_rejected_claim" not in reasons:
+            reasons.append("ssh_content_qa_rejected_claim")
+        qa_gate["rejection_reasons"] = reasons
+    contradictions_count = int(qa_gate.get("contradictions_present", False)) + int(ssh_qa_verdict == "reject")
 
     # Stage 8: Risk Assessment
     risk = _compute_risk_assessment(
@@ -445,6 +484,7 @@ async def run_ai_defence_cycle(
             "disagreements": disagreements,
         },
         "qa_gate": qa_gate,
+        "ssh_detection": ssh_result,
         "approval": approval_state,
         "simulated_response": simulated_response,
         "recovery_plan_id": intel.get("recovery_plan_id"),

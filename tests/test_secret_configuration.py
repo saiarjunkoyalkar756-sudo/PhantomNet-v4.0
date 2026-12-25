@@ -17,6 +17,24 @@ def _clear_critical_environment(monkeypatch):
 def test_development_secret_validation_generates_ephemeral_values_without_logging_them(monkeypatch):
     _clear_critical_environment(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("PHANTOMNET_GRAPH_BACKEND", "postgres")
+    log_messages = []
+    monkeypatch.setattr(secret_manager.logger, "warning", lambda message, **kwargs: log_messages.append((message, kwargs)))
+
+    secret_manager.validate_secrets()
+    base_keys = ("JWT_SECRET_KEY", "DB_PASSWORD")
+    generated_values = [os.environ[key] for key in base_keys]
+
+    assert all(len(value) == 64 for value in generated_values)
+    assert all(value not in str(log_messages) for value in generated_values)
+    assert all("before deployment" in message for message, _ in log_messages)
+    assert "NEO4J_PASSWORD" not in os.environ
+
+
+def test_neo4j_password_required_only_when_graph_backend_is_neo4j(monkeypatch):
+    _clear_critical_environment(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("PHANTOMNET_GRAPH_BACKEND", "neo4j")
     log_messages = []
     monkeypatch.setattr(secret_manager.logger, "warning", lambda message, **kwargs: log_messages.append((message, kwargs)))
 
@@ -26,6 +44,14 @@ def test_development_secret_validation_generates_ephemeral_values_without_loggin
     assert all(len(value) == 64 for value in generated_values)
     assert all(value not in str(log_messages) for value in generated_values)
     assert all("before deployment" in message for message, _ in log_messages)
+
+    _clear_critical_environment(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 40)
+    monkeypatch.setenv("DB_PASSWORD", "strong-db-password-123")
+    monkeypatch.setenv("PHANTOMNET_GRAPH_BACKEND", "neo4j")
+    with pytest.raises(ValueError, match="NEO4J_PASSWORD"):
+        secret_manager.validate_secrets()
 
 
 def test_production_secret_validation_rejects_missing_environment_values(monkeypatch):
