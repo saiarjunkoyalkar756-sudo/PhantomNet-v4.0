@@ -300,3 +300,7 @@ export const runV06AnalysisApi = ({ useLlm = false } = {}) =>
   api.post(`/platform/traffic-intelligence/v06/analyze?use_llm=${useLlm ? 'true' : 'false'}`, {});
 export const fetchV06ReportsApi = (params = {}) =>
   api.get('/platform/traffic-intelligence/v06/reports', { params });
+export const fetchV12AnalystNotesApi = (reportId, params = {}) =>
+  api.get(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/notes`, { params });
+export const createV12AnalystNoteApi = (reportId, payload) =>
+  api.post(`/platform/traffic-intelligence/v06/reports/${encodeURIComponent(reportId)}/notes`, payload);

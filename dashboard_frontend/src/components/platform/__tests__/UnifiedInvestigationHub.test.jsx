@@ -6,11 +6,15 @@ import UnifiedInvestigationHub from '../UnifiedInvestigationHub';
 const fetchV06ReportsApi = vi.fn();
 const fetchV05ReportsApi = vi.fn();
 const runV06AnalysisApi = vi.fn();
+const fetchV12AnalystNotesApi = vi.fn(() => Promise.resolve({ data: { data: { items: [] } } }));
+const createV12AnalystNoteApi = vi.fn();
 
 vi.mock('@/services/platform.service', () => ({
   fetchV06ReportsApi: (...a) => fetchV06ReportsApi(...a),
   fetchV05ReportsApi: (...a) => fetchV05ReportsApi(...a),
   runV06AnalysisApi: (...a) => runV06AnalysisApi(...a),
+  fetchV12AnalystNotesApi: (...a) => fetchV12AnalystNotesApi(...a),
+  createV12AnalystNoteApi: (...a) => createV12AnalystNoteApi(...a),
 }));
 
 const renderHub = () =>

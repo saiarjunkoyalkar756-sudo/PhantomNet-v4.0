@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import AnalystReviewNotes from '@/components/platform/AnalystReviewNotes';
 import {
   fetchV05ReportsApi,
   fetchV06ReportsApi,
@@ -478,6 +479,29 @@ export default function UnifiedInvestigationHub() {
                   </div>
                 </div>
               </div>
+
+              {(selected.evidence_completeness || selected.confidence_calibration || (selected.correlation_explanations || []).length > 0) && (
+                <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-[var(--soc-text)]">
+                    <span>Intelligence Quality &amp; Correlation</span>
+                    {selected.evidence_completeness && (
+                      <span className="soc-mono text-[11px] text-[var(--soc-teal)]">
+                        completeness={selected.evidence_completeness.score}
+                      </span>
+                    )}
+                  </div>
+                  {(selected.correlation_explanations || []).map((ex, i) => (
+                    <div key={`ce-${i}`} className="text-[11px] text-[var(--soc-muted)]">• {ex}</div>
+                  ))}
+                  {selected.confidence_calibration?.note && (
+                    <div className="text-[11px] text-[var(--soc-faint)]">
+                      Calibration: {selected.confidence_calibration.note}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <AnalystReviewNotes reportId={selected.report_id} />
             </div>
           )}
 

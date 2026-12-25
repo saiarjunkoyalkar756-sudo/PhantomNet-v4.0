@@ -36,6 +36,94 @@ from backend_api.traffic_intel.models import NormalizedTrafficEvent
 
 V06_ENGINE_VERSION = "0.6.0"
 V06_REPORT_SCOPE = "v06_decision_report"
+V12_ANALYST_NOTE_SCOPE = "v12_analyst_note"
+ALLOWED_REVIEW_STATUSES = {"needs_review", "verified_offline", "false_positive", "escalated"}
+
+
+def _build_evidence_completeness(
+    *,
+    events: list[NormalizedTrafficEvent],
+    evidence_intel: dict[str, Any],
+    ref_audit: dict[str, Any],
+) -> dict[str, Any]:
+    """Transparent 0.0..1.0 completeness score broken down by component."""
+    total = len(events)
+    if total == 0:
+        return {
+            "score": 0.0,
+            "components": {
+                "events_present": 0.0,
+                "multi_source_corroboration": 0.0,
+                "timestamp_validity_ratio": 0.0,
+                "duplicate_free_ratio": 0.0,
+                "evidence_ref_audit_valid": 1.0 if ref_audit.get("valid") else 0.0,
+            },
+        }
+    bad_ts = len(set(evidence_intel.get("missing_timestamp_event_ids") or []) | set(evidence_intel.get("malformed_timestamp_event_ids") or []))
+    ts_ratio = max(0.0, (total - bad_ts) / total)
+    dup_ratio = max(0.0, (total - int(evidence_intel.get("duplicate_event_ids") or 0)) / total)
+    src_score = 1.0 if int(evidence_intel.get("independent_source_count") or 0) >= 2 else 0.5
+    ref_score = 1.0 if ref_audit.get("valid") else 0.0
+    score = round((1.0 + src_score + ts_ratio + dup_ratio + ref_score) / 5.0, 3)
+    return {
+        "score": score,
+        "components": {
+            "events_present": 1.0,
+            "multi_source_corroboration": src_score,
+            "timestamp_validity_ratio": round(ts_ratio, 3),
+            "duplicate_free_ratio": round(dup_ratio, 3),
+            "evidence_ref_audit_valid": ref_score,
+        },
+    }
+
+
+def _build_correlation_explanations(
+    *,
+    evidence_intel: dict[str, Any],
+    v05_report: dict[str, Any],
+) -> list[str]:
+    """Explain in plain language why events were linked (or not linked)."""
+    chains = list((v05_report.get("attack_chain_reconstruction") or {}).get("reconstructed_stages") or [])
+    out: list[str] = []
+    if chains:
+        out.append(f"Correlated {len(chains)} stage hypothesis(es) across shared source/target indicators.")
+    else:
+        out.append("No cross-domain attack-chain stage correlation crossed rule thresholds.")
+    if evidence_intel["independent_source_count"] >= 2:
+        out.append(f"Events spanned {evidence_intel['independent_source_count']} independent provenance sources ({', '.join(evidence_intel['sources'])}).")
+    elif evidence_intel["total_events"] > 0:
+        out.append("Single provenance source only; cross-source corroboration unavailable.")
+    if evidence_intel["observed_relation_count"] or evidence_intel["inferred_relation_count"]:
+        out.append(
+            f"Graph contains {evidence_intel['observed_relation_count']} direct observed link(s) "
+            f"and {evidence_intel['inferred_relation_count']} inferred correlation link(s)."
+        )
+    return out
+
+
+def _build_claim_traceability(
+    *,
+    v05_report: dict[str, Any],
+    consensus: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Map key conclusions to supporting event IDs, classification, and QA status."""
+    trace: list[dict[str, Any]] = []
+    refs = list(v05_report.get("evidence_refs") or [])[:25]
+    trace.append({
+        "claim": f"Consensus outcome: {consensus['outcome']} (confidence={consensus['weighted_confidence']})",
+        "classification": "inferred",
+        "qa_status": (v05_report.get("qa") or {}).get("verdict") or "unknown",
+        "supporting_event_ids": refs,
+    })
+    for clm in (v05_report.get("qa") or {}).get("rejected_claims") or []:
+        trace.append({
+            "claim": str(clm.get("statement") or clm.get("claim_id") or "rejected claim"),
+            "classification": "hypothesis",
+            "qa_status": "rejected",
+            "supporting_event_ids": list(clm.get("supporting_event_ids") or []),
+            "qa_reason": str(clm.get("qa_reason") or "rejected"),
+        })
+    return trace
 
 
 def _utc_iso() -> str:
@@ -539,6 +627,27 @@ async def run_v06_decision_quality(
     hypotheses = [
         s["label"] for s in (v05_report["attack_chain_reconstruction"].get("reconstructed_stages") or [])
     ]
+    evidence_completeness = _build_evidence_completeness(
+        events=events,
+        evidence_intel=evidence_intel,
+        ref_audit=challenge.get("agent_ref_audit") or {"valid": True},
+    )
+    correlation_explanations = _build_correlation_explanations(
+        evidence_intel=evidence_intel,
+        v05_report=v05_report,
+    )
+    claim_traceability = _build_claim_traceability(
+        v05_report=v05_report,
+        consensus=consensus,
+    )
+    confidence_calibration = {
+        "calibrated_on_real_telemetry": False,
+        "method": "deterministic_evidence_weighted_heuristic",
+        "note": (
+            "Confidence scores are deterministic offline heuristic weights (not empirically calibrated "
+            "real-world incident probabilities)."
+        ),
+    }
 
     result: dict[str, Any] = {
         "engine_version": V06_ENGINE_VERSION,
@@ -553,6 +662,10 @@ async def run_v06_decision_quality(
         ),
         "shared_investigation_context": unified_context,
         "evidence_intelligence": evidence_intel,
+        "evidence_completeness": evidence_completeness,
+        "correlation_explanations": correlation_explanations,
+        "claim_traceability": claim_traceability,
+        "confidence_calibration": confidence_calibration,
         "agent_contributions": agent_contributions,
         "agent_count": len(agent_contributions),
         "agent_disagreements": disagreements,
@@ -636,3 +749,85 @@ async def get_v06_report(db: AsyncSession, *, tenant_id: UUID, report_id: str) -
     )
     row = (await db.execute(stmt)).scalar_one_or_none()
     return dict(row.attributes or {}) if row is not None else None
+
+
+async def record_analyst_note(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    actor: str,
+    note: str,
+    review_status: str = "needs_review",
+) -> dict[str, Any]:
+    """Persist a tenant-scoped analyst review note attached to an existing V0.6 report."""
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    clean_note = str(note or "").strip()
+    if not clean_note:
+        raise ValueError("Analyst note text must not be empty.")
+    if len(clean_note) > 2000:
+        raise ValueError("Analyst note must be 2000 characters or fewer.")
+    status_val = str(review_status or "needs_review").strip().lower()
+    if status_val not in ALLOWED_REVIEW_STATUSES:
+        raise ValueError(f"Invalid review_status '{status_val}'. Allowed: {sorted(ALLOWED_REVIEW_STATUSES)}.")
+
+    note_id = f"note-{uuid4().hex[:12]}"
+    payload: dict[str, Any] = {
+        "note_id": note_id,
+        "report_id": report_id,
+        "investigation_id": report.get("investigation_id"),
+        "actor": actor,
+        "note": clean_note,
+        "review_status": status_val,
+        "created_at": _utc_iso(),
+        "is_simulated": True,
+        "enforcement_executed": False,
+    }
+    db.add(
+        GraphNodeRow(
+            tenant_id=tenant_id,
+            graph_scope=V12_ANALYST_NOTE_SCOPE,
+            node_key=f"note:{report_id}:{note_id}",
+            node_type="v12_analyst_note",
+            label=f"Note ({status_val})",
+            evidence_ids=[report_id],
+            attributes=payload,
+        )
+    )
+    await ExecutionEventRepository().append_event(
+        db,
+        tenant_id=tenant_id,
+        actor=actor,
+        action="v12_analyst_note.recorded",
+        message=f"Recorded analyst note {note_id} on {report_id} (status={status_val})",
+        payload={"note_id": note_id, "report_id": report_id, "review_status": status_val, "enforcement_executed": False},
+    )
+    await db.commit()
+    return payload
+
+
+async def list_analyst_notes(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: str,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    report = await get_v06_report(db, tenant_id=tenant_id, report_id=report_id)
+    if report is None:
+        raise LookupError(f"Report '{report_id}' not found for this tenant.")
+    stmt = (
+        select(GraphNodeRow)
+        .where(
+            GraphNodeRow.tenant_id == tenant_id,
+            GraphNodeRow.graph_scope == V12_ANALYST_NOTE_SCOPE,
+            GraphNodeRow.node_type == "v12_analyst_note",
+            GraphNodeRow.node_key.like(f"note:{report_id}:%"),
+        )
+        .order_by(GraphNodeRow.created_at.desc())
+        .limit(max(1, min(limit, 100)))
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [dict(r.attributes or {}) for r in rows]

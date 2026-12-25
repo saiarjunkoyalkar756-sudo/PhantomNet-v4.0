@@ -10,7 +10,7 @@ from collections import Counter
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -776,3 +776,49 @@ async def get_v06_report_route(
     if report is None:
         raise HTTPException(status_code=404, detail="V0.6 decision report not found for this tenant.")
     return success_response(data=report)
+
+
+@router.get("/v06/reports/{report_id}/notes")
+async def list_v12_analyst_notes_route(
+    report_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """List tenant-scoped analyst review notes for a V0.6/V0.7 report."""
+    from backend_api.runtime.v06_decision_quality import list_analyst_notes
+
+    try:
+        items = await list_analyst_notes(
+            db, tenant_id=_tenant_uuid(current_user), report_id=report_id, limit=limit
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data={"items": items, "total": len(items), "is_simulated": True, "enforcement_executed": False})
+
+
+@router.post("/v06/reports/{report_id}/notes", status_code=status.HTTP_201_CREATED)
+async def create_v12_analyst_note_route(
+    report_id: str,
+    payload: dict = Body(...),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record a tenant-scoped analyst review note for a V0.6/V0.7 report."""
+    from backend_api.runtime.v06_decision_quality import record_analyst_note
+
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "analyst"))
+    try:
+        record = await record_analyst_note(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            report_id=report_id,
+            actor=actor,
+            note=str(payload.get("note") or ""),
+            review_status=str(payload.get("review_status") or "needs_review"),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(data=record)
