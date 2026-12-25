@@ -294,3 +294,9 @@ export const runV05InvestigationApi = ({ useLlm = false } = {}) =>
   api.post(`/platform/traffic-intelligence/v05/investigate?use_llm=${useLlm ? 'true' : 'false'}`, {});
 export const fetchV05ReportsApi = (params = {}) =>
   api.get('/platform/traffic-intelligence/v05/reports', { params });
+
+// V0.6: Unified AI Defence Intelligence & Decision Quality (Simulation-Only)
+export const runV06AnalysisApi = ({ useLlm = false } = {}) =>
+  api.post(`/platform/traffic-intelligence/v06/analyze?use_llm=${useLlm ? 'true' : 'false'}`, {});
+export const fetchV06ReportsApi = (params = {}) =>
+  api.get('/platform/traffic-intelligence/v06/reports', { params });
