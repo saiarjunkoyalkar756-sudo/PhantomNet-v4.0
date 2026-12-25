@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Play, RefreshCw, Scale, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Loader2, Play, RefreshCw, Scale, ShieldCheck } from 'lucide-react';
 import { fetchV06ReportsApi, runV06AnalysisApi } from '@/services/platform.service';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
@@ -12,6 +12,7 @@ const OUTCOME_STYLE = {
 
 const V06DecisionQualityPanel = () => {
   const [reports, setReports] = useState([]);
+  const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +23,9 @@ const V06DecisionQualityPanel = () => {
     try {
       const res = await fetchV06ReportsApi({ limit: 10 });
       const data = unwrap(res);
-      setReports(Array.isArray(data.items) ? data.items : []);
+      const items = Array.isArray(data.items) ? data.items : [];
+      setReports(items);
+      setSelectedId((prev) => (prev && items.some((r) => r.report_id === prev) ? prev : items[0]?.report_id || ''));
     } catch (err) {
       setError(err?.response?.data?.detail || err?.message || 'Unable to load V0.6 decision reports.');
     } finally {
@@ -38,7 +41,11 @@ const V06DecisionQualityPanel = () => {
     setRunning(true);
     setError('');
     try {
-      await runV06AnalysisApi({ useLlm: false });
+      const res = await runV06AnalysisApi({ useLlm: false });
+      const created = unwrap(res);
+      if (created?.report_id) {
+        setSelectedId(created.report_id);
+      }
       await load();
     } catch (err) {
       setError(err?.response?.data?.detail || err?.message || 'Failed to run V0.6 decision quality analysis.');
@@ -47,8 +54,11 @@ const V06DecisionQualityPanel = () => {
     }
   };
 
-  const latest = reports[0] || null;
-  const outcome = latest?.consensus?.outcome || 'insufficient_evidence';
+  const selected = reports.find((r) => r.report_id === selectedId) || reports[0] || null;
+  const outcome = selected?.consensus?.outcome || 'insufficient_evidence';
+  const agentEntries = Object.entries(selected?.agent_contributions || {});
+  const isDegraded =
+    outcome === 'disputed' || (selected?.agent_disagreements || []).some((d) => d.type === 'partial_agent_failure');
 
   return (
     <section className="rounded-xl border border-[var(--pn-active-border)] bg-[var(--soc-panel)] p-5 space-y-4">
@@ -63,13 +73,32 @@ const V06DecisionQualityPanel = () => {
               <ShieldCheck className="h-3 w-3" aria-hidden="true" />
               Simulation-Only · enforcement=false
             </span>
+            {isDegraded && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-300">
+                Degraded / Disputed
+              </span>
+            )}
           </div>
           <p className="mt-1 text-xs text-[var(--soc-muted)]">
-            Evidence-weighted consensus, independent QA challenge, agent disagreements, and separated risk vs. confidence across all 9 agents.
+            Evidence-weighted consensus, independent QA challenge, agent disagreements, separated risk vs. confidence, and explicit uncertainty limits across all 9 agents.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
+          {reports.length > 1 && (
+            <select
+              aria-label="Select historical decision report"
+              value={selected?.report_id || ''}
+              onChange={(e) => setSelectedId(e.target.value)}
+              className="h-8 rounded-md border border-[var(--soc-line)] bg-[var(--soc-canvas)] px-2 text-xs text-[var(--soc-text)]"
+            >
+              {reports.map((r) => (
+                <option key={r.report_id} value={r.report_id}>
+                  {r.report_id} ({r.consensus?.outcome || 'unknown'})
+                </option>
+              ))}
+            </select>
+          )}
           <button type="button" disabled={running} onClick={handleRun} className="pn-btn-primary h-8 px-3 text-xs">
             {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
             Run V0.6 Assessment
@@ -92,7 +121,7 @@ const V06DecisionQualityPanel = () => {
 
       {loading ? (
         <div className="text-xs text-[var(--soc-muted)]">Loading V0.6 decision reports…</div>
-      ) : !latest ? (
+      ) : !selected ? (
         <div className="rounded-lg border border-dashed border-[var(--soc-line)] p-4 text-xs text-[var(--soc-muted)]">
           No V0.6 decision reports yet. Replay logs on Traffic Intelligence, then click <strong>Run V0.6 Assessment</strong>.
         </div>
@@ -100,42 +129,52 @@ const V06DecisionQualityPanel = () => {
         <div className="space-y-3 text-xs">
           <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="soc-mono text-[var(--soc-text)]">{latest.report_id} · {latest.investigation_id}</span>
+              <span className="soc-mono text-[var(--soc-text)]">
+                {selected.report_id} · {selected.investigation_id}
+                {selected.content_fingerprint ? ` · fp:${selected.content_fingerprint.slice(0, 12)}` : ''}
+              </span>
               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${OUTCOME_STYLE[outcome] || OUTCOME_STYLE.insufficient_evidence}`}>
                 {outcome}
               </span>
             </div>
-            <p className="text-[var(--soc-muted)]">{latest.executive_summary}</p>
+            <p className="text-[var(--soc-muted)]">{selected.executive_summary}</p>
             <div className="soc-mono text-[11px] text-[var(--soc-faint)]">
-              severity={latest.risk_intelligence?.severity} ·
-              confidence={latest.risk_intelligence?.confidence} ·
-              evidence_strength={latest.risk_intelligence?.evidence_strength} ·
-              impact={latest.risk_intelligence?.potential_impact} ·
-              priority={latest.risk_intelligence?.investigation_priority}
+              severity={selected.risk_intelligence?.severity} ·
+              confidence={selected.risk_intelligence?.confidence} ·
+              evidence_strength={selected.risk_intelligence?.evidence_strength} ·
+              impact={selected.risk_intelligence?.potential_impact} ·
+              priority={selected.risk_intelligence?.investigation_priority}
             </div>
             <div className="soc-mono text-[11px] text-[var(--soc-faint)]">
-              observed={latest.evidence_intelligence?.observed_relation_count ?? 0} ·
-              inferred={latest.evidence_intelligence?.inferred_relation_count ?? 0} ·
-              sources={latest.evidence_intelligence?.independent_source_count ?? 0} ·
-              duplicates={latest.evidence_intelligence?.duplicate_event_ids ?? 0}
+              observed={selected.evidence_intelligence?.observed_relation_count ?? 0} ·
+              inferred={selected.evidence_intelligence?.inferred_relation_count ?? 0} ·
+              sources={selected.evidence_intelligence?.independent_source_count ?? 0} ·
+              duplicates={selected.evidence_intelligence?.duplicate_event_ids ?? 0}
+              {selected.consensus?.evidence_status ? ` · status=${selected.consensus.evidence_status}` : ''}
             </div>
+            {selected.risk_intelligence?.risk_confidence_explanation && (
+              <p className="text-[11px] text-[var(--soc-muted)]">{selected.risk_intelligence.risk_confidence_explanation}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--soc-text)]">
                 <AlertTriangle size={13} className="text-amber-400" />
-                Independent Challenge ({latest.independent_challenge?.challenge_status})
+                Independent Challenge ({selected.independent_challenge?.challenge_status})
               </div>
-              {(latest.independent_challenge?.challenges || []).length === 0 ? (
+              {(selected.independent_challenge?.challenges || []).length === 0 ? (
                 <div className="text-[var(--soc-muted)]">No challenges raised.</div>
               ) : (
-                (latest.independent_challenge?.challenges || []).map((c, i) => (
+                (selected.independent_challenge?.challenges || []).map((c, i) => (
                   <div key={`ch-${i}`} className="text-amber-300">
                     [{c.outcome}] {c.challenge_type}: {c.reason}
                   </div>
                 ))
               )}
+              {(selected.consensus?.reasons || []).map((r, i) => (
+                <div key={`rs-${i}`} className="text-[11px] text-[var(--soc-faint)]">Consensus: {r}</div>
+              ))}
             </div>
 
             <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1">
@@ -143,14 +182,63 @@ const V06DecisionQualityPanel = () => {
                 <CheckCircle2 size={13} className="text-emerald-400" />
                 Facts vs. Inferences vs. Hypotheses
               </div>
-              {(latest.observed_facts || []).map((f, i) => (
+              {(selected.observed_facts || []).map((f, i) => (
                 <div key={`of-${i}`} className="text-[var(--soc-muted)]">Observed: {f}</div>
               ))}
-              {(latest.inferences || []).map((inf, i) => (
+              {(selected.inferences || []).map((inf, i) => (
                 <div key={`in-${i}`} className="text-[var(--soc-muted)]">Inferred: {inf}</div>
               ))}
-              {(latest.hypotheses || []).map((h, i) => (
+              {(selected.hypotheses || []).map((h, i) => (
                 <div key={`hy-${i}`} className="text-[var(--soc-faint)]">Hypothesis: {h}</div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1">
+              <div className="font-semibold text-[var(--soc-text)]">
+                Agent Contributions ({agentEntries.length}) &amp; Disagreements ({(selected.agent_disagreements || []).length})
+              </div>
+              {agentEntries.length === 0 ? (
+                <div className="text-[var(--soc-muted)]">No agent contribution details recorded.</div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {agentEntries.map(([aid, info]) => (
+                    <span
+                      key={aid}
+                      className={`rounded border px-1.5 py-0.5 soc-mono text-[10px] ${
+                        info?.status === 'failed'
+                          ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                          : 'border-[var(--soc-line)] text-[var(--soc-muted)]'
+                      }`}
+                    >
+                      {aid}: {info?.status || 'unknown'}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(selected.agent_disagreements || []).map((d, i) => (
+                <div key={`dg-${i}`} className="text-amber-300">[{d.type}] {d.detail}</div>
+              ))}
+            </div>
+
+            <div className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--soc-text)]">
+                <Info size={13} className="text-[var(--soc-teal)]" />
+                Missing Information &amp; Cannot Conclude
+              </div>
+              {(selected.evidence_intelligence?.missing_evidence || []).length === 0 ? (
+                <div className="text-[var(--soc-muted)]">No missing evidence flags.</div>
+              ) : (
+                <div className="text-amber-300">
+                  Missing: {(selected.evidence_intelligence?.missing_evidence || []).join(', ')}
+                </div>
+              )}
+              {(selected.cannot_conclude || []).map((item, i) => (
+                <div key={`cc-${i}`} className="text-[11px] text-[var(--soc-faint)]">• {item}</div>
+              ))}
+              {(selected.evaluation_limitations || []).map((lim, i) => (
+                <div key={`el-${i}`} className="text-[11px] text-[var(--soc-faint)]">Limit: {lim}</div>
               ))}
             </div>
           </div>

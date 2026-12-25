@@ -42,22 +42,86 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _compute_content_fingerprint(
+    *,
+    events: list[NormalizedTrafficEvent],
+    consensus: dict[str, Any],
+    risk_intel: dict[str, Any],
+    challenge: dict[str, Any],
+    disagreements: list[dict[str, Any]],
+) -> str:
+    """Deterministic SHA-256 over canonical inputs and decision outputs (independent of report_id/created_at)."""
+    canonical = {
+        "events": sorted(
+            [
+                {
+                    "event_id": e.event_id,
+                    "ts": e.timestamp,
+                    "src": e.source_id,
+                    "dst": e.destination_id,
+                    "proto": e.protocol_label,
+                    "prov": e.provenance,
+                    "meta": e.metadata,
+                }
+                for e in events
+            ],
+            key=lambda x: (x["event_id"], str(x["ts"]), str(x["src"])),
+        ),
+        "consensus_outcome": consensus.get("outcome"),
+        "weighted_confidence": consensus.get("weighted_confidence"),
+        "severity": risk_intel.get("severity"),
+        "risk_score": risk_intel.get("risk_score"),
+        "challenge_status": challenge.get("challenge_status"),
+        "challenge_types": sorted(c.get("challenge_type", "") for c in challenge.get("challenges", [])),
+        "disagreement_types": sorted(d.get("type", "") for d in disagreements),
+    }
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:24]
+
+
+def _audit_evidence_references(
+    *,
+    events_by_id: dict[str, NormalizedTrafficEvent],
+    v05_report: dict[str, Any],
+) -> dict[str, Any]:
+    """Independently verify that report and agent evidence references resolve to supplied events."""
+    unknown_report_refs = sorted(
+        {str(eid) for eid in (v05_report.get("evidence_refs") or []) if str(eid) not in events_by_id}
+    )
+    unknown_agent_refs: dict[str, list[str]] = {}
+    for ar in v05_report.get("agent_results") or []:
+        bad = sorted({str(eid) for eid in (ar.get("evidence_references") or []) if str(eid) not in events_by_id})
+        if bad:
+            unknown_agent_refs[str(ar.get("agent_id") or "unknown")] = bad
+    return {
+        "valid": not unknown_report_refs and not unknown_agent_refs,
+        "unknown_report_refs": unknown_report_refs,
+        "unknown_agent_refs": unknown_agent_refs,
+    }
+
+
 def build_evidence_intelligence(
     events: list[NormalizedTrafficEvent],
     evidence_graph: dict[str, Any],
     qa: dict[str, Any],
+    *,
+    timestamp_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Assess evidence duplicates, source independence, quality, and observed/inferred split."""
     seen_ids: set[str] = set()
+    dup_id_list: list[str] = []
     seen_digests: set[str] = set()
     dup_ids = 0
     dup_content = 0
     sources: set[str] = set()
+    missing_ts_ids: list[str] = []
 
     for ev in events:
         if ev.event_id in seen_ids:
             dup_ids += 1
+            dup_id_list.append(ev.event_id)
         seen_ids.add(ev.event_id)
+        if not str(ev.timestamp or "").strip():
+            missing_ts_ids.append(ev.event_id)
         digest = hashlib.sha256(
             json.dumps(
                 {
@@ -76,6 +140,7 @@ def build_evidence_intelligence(
         seen_digests.add(digest)
         sources.add(ev.provenance)
 
+    malformed_ts_ids = sorted(set(timestamp_warnings or []) - set(missing_ts_ids))
     edges = list(evidence_graph.get("edges") or [])
     observed_edges = sum(1 for e in edges if e.get("relation_kind") == "observed")
     inferred_edges = sum(1 for e in edges if e.get("relation_kind") == "inferred")
@@ -84,8 +149,10 @@ def build_evidence_intelligence(
         missing_evidence.append("no_source_events")
     if len(sources) < 2 and events:
         missing_evidence.append("single_source_provenance_only")
-    if any(not str(e.timestamp or "").strip() for e in events):
+    if missing_ts_ids:
         missing_evidence.append("missing_timestamps_present")
+    if malformed_ts_ids:
+        missing_evidence.append("malformed_timestamps_present")
 
     contradicting_refs = sorted(
         {
@@ -97,9 +164,9 @@ def build_evidence_intelligence(
 
     if not events:
         quality = "none"
-    elif dup_ids == 0 and len(sources) >= 2 and not contradicting_refs:
+    elif dup_ids == 0 and len(sources) >= 2 and not contradicting_refs and not malformed_ts_ids:
         quality = "high"
-    elif contradicting_refs or dup_ids > 0:
+    elif contradicting_refs or dup_ids > 0 or malformed_ts_ids:
         quality = "low"
     else:
         quality = "medium"
@@ -108,9 +175,12 @@ def build_evidence_intelligence(
         "total_events": len(events),
         "unique_event_ids": len(seen_ids),
         "duplicate_event_ids": dup_ids,
+        "duplicate_event_id_list": sorted(set(dup_id_list)),
         "duplicate_content_count": dup_content,
         "independent_source_count": len(sources),
         "sources": sorted(sources),
+        "missing_timestamp_event_ids": sorted(set(missing_ts_ids)),
+        "malformed_timestamp_event_ids": malformed_ts_ids,
         "observed_relation_count": observed_edges,
         "inferred_relation_count": inferred_edges,
         "contradicting_evidence_refs": contradicting_refs,
@@ -158,6 +228,7 @@ def run_independent_challenge(
     qa = dict(v05_report.get("qa") or {})
     risk = dict(v05_report.get("risk_explanation") or {})
     challenges: list[dict[str, str]] = []
+    ref_audit = _audit_evidence_references(events_by_id=events_by_id, v05_report=v05_report)
 
     for clm in qa.get("rejected_claims") or []:
         reason = str(clm.get("qa_reason") or "rejected")
@@ -175,6 +246,22 @@ def run_independent_challenge(
             "claim_id": str(clm.get("claim_id") or "unknown"),
             "outcome": outcome,
             "reason": reason,
+        })
+
+    if ref_audit["unknown_report_refs"]:
+        challenges.append({
+            "challenge_type": "fabricated_evidence_ref",
+            "claim_id": "report_evidence_refs",
+            "outcome": "rejected",
+            "reason": f"Report cited unknown event ID(s): {', '.join(ref_audit['unknown_report_refs'])}.",
+        })
+
+    for aid, bad_ids in sorted(ref_audit["unknown_agent_refs"].items()):
+        challenges.append({
+            "challenge_type": "fabricated_evidence_ref",
+            "claim_id": f"agent:{aid}",
+            "outcome": "rejected",
+            "reason": f"Agent '{aid}' cited unknown event ID(s): {', '.join(bad_ids)}.",
         })
 
     for d in disagreements:
@@ -211,6 +298,7 @@ def run_independent_challenge(
         "challenge_count": len(challenges),
         "challenges": challenges,
         "qa_verdict": qa.get("verdict"),
+        "agent_ref_audit": ref_audit,
     }
 
 
@@ -229,6 +317,7 @@ def compute_evidence_weighted_consensus(
     if evidence_intel["total_events"] == 0:
         return {
             "outcome": "insufficient_evidence",
+            "evidence_status": "no_source_events",
             "weighted_confidence": 0.0,
             "supporting_evidence": [],
             "contradicting_evidence": [],
@@ -272,16 +361,24 @@ def compute_evidence_weighted_consensus(
     if evidence_intel["missing_evidence"]:
         limitations.extend(evidence_intel["missing_evidence"])
 
-    # Determine outcome honestly
+    # Determine outcome honestly while distinguishing benign zero-finding runs from zero-event runs
     if disagreements or challenge["challenge_status"] == "rejected":
         outcome = "disputed"
+        evidence_status = "findings_disputed"
     elif evidence_intel["quality"] == "none" or not v05_report.get("evidence_refs"):
         outcome = "insufficient_evidence"
+        evidence_status = "no_rule_findings_in_supplied_events" if evidence_intel["total_events"] > 0 else "no_source_events"
+        if evidence_intel["total_events"] > 0:
+            reasons.append(
+                f"{evidence_intel['total_events']} offline event(s) supplied, but no rule finding produced supporting evidence references."
+            )
     else:
         outcome = "consensus"
+        evidence_status = "findings_supported"
 
     return {
         "outcome": outcome,
+        "evidence_status": evidence_status,
         "weighted_confidence": round(base, 3),
         "supporting_evidence": list(v05_report.get("evidence_refs") or []),
         "contradicting_evidence": list(evidence_intel.get("contradicting_evidence_refs") or []),
@@ -299,6 +396,7 @@ def build_explainable_risk_intelligence(
     """Keep severity, confidence, evidence_strength, impact, uncertainty & priority separate."""
     r = dict(v05_report.get("risk_explanation") or {})
     severity = str(r.get("risk_tier") or "low")
+    confidence = float(consensus["weighted_confidence"])
     impact_map = {"critical": "high", "high": "high", "medium": "moderate", "low": "low"}
     priority_map = {"critical": "p1_immediate_review", "high": "p2_elevated_review", "medium": "p3_standard_review", "low": "p4_monitor"}
 
@@ -308,15 +406,32 @@ def build_explainable_risk_intelligence(
     if consensus["confidence_limitations"]:
         uncertainty.append(f"Limitations: {', '.join(consensus['confidence_limitations'])}.")
 
+    if severity in {"high", "critical"} and confidence < 0.6:
+        divergence = (
+            f"Severity is '{severity}' (potential impact='{impact_map.get(severity, 'high')}') while confidence is "
+            f"{confidence:.3f} because of unresolved QA challenges, contradictions, or incomplete evidence."
+        )
+    elif severity == "low" and confidence >= 0.7:
+        divergence = (
+            f"Severity is 'low' with higher confidence ({confidence:.3f}) based on the supplied offline events; "
+            "this reflects rule output on synthetic data, not a guarantee that unlogged threats are absent."
+        )
+    else:
+        divergence = (
+            f"Severity ('{severity}') measures potential rule-estimated impact independently from "
+            f"evidence-weighted confidence ({confidence:.3f})."
+        )
+
     return {
         "severity": severity,
         "risk_score": int(r.get("risk_score", 0)),
-        "confidence": consensus["weighted_confidence"],
+        "confidence": confidence,
         "evidence_strength": evidence_intel["quality"],
         "potential_impact": impact_map.get(severity, "low"),
         "uncertainty": uncertainty,
         "investigation_priority": priority_map.get(severity, "p4_monitor"),
         "risk_factors": list(r.get("risk_factors") or []),
+        "risk_confidence_explanation": divergence,
     }
 
 
@@ -342,7 +457,12 @@ async def run_v06_decision_quality(
     report_id = f"rpt-v06-{uuid4().hex[:12]}"
     inv_id = str(v05_report["investigation_id"])
 
-    evidence_intel = build_evidence_intelligence(events, v05_report["evidence_graph"], v05_report["qa"])
+    evidence_intel = build_evidence_intelligence(
+        events,
+        v05_report["evidence_graph"],
+        v05_report["qa"],
+        timestamp_warnings=list((v05_report.get("attack_chain_reconstruction") or {}).get("timestamp_warnings") or []),
+    )
     disagreements = analyze_agent_disagreements(v05_report)
     challenge = run_independent_challenge(events_by_id=events_by_id, v05_report=v05_report, disagreements=disagreements)
     consensus = compute_evidence_weighted_consensus(
@@ -356,6 +476,28 @@ async def run_v06_decision_quality(
         evidence_intel=evidence_intel,
         consensus=consensus,
     )
+    content_fingerprint = _compute_content_fingerprint(
+        events=events,
+        consensus=consensus,
+        risk_intel=risk_intel,
+        challenge=challenge,
+        disagreements=disagreements,
+    )
+
+    cannot_conclude: list[str] = [
+        "Cannot claim real-world detection accuracy or operational attack prevention from offline synthetic records.",
+        "Cannot authorize or execute live containment, blocking, or endpoint isolation.",
+    ]
+    if evidence_intel["total_events"] == 0:
+        cannot_conclude.append("Cannot assess threat posture with zero source events.")
+    if evidence_intel["independent_source_count"] < 2 and evidence_intel["total_events"] > 0:
+        cannot_conclude.append("Cannot independently corroborate findings from a single provenance source.")
+    if evidence_intel["malformed_timestamp_event_ids"]:
+        cannot_conclude.append("Cannot establish strict chronological ordering for events with malformed timestamps.")
+    if challenge["challenge_status"] == "rejected":
+        cannot_conclude.append("Cannot accept disputed or unsupported claims rejected by independent QA challenge.")
+    if any(d["type"] == "partial_agent_failure" for d in disagreements):
+        cannot_conclude.append("Cannot guarantee complete cross-domain coverage while one or more specialist agents failed.")
 
     # Non-overwriting agent contributions map
     agent_contributions = {
@@ -401,6 +543,7 @@ async def run_v06_decision_quality(
     result: dict[str, Any] = {
         "engine_version": V06_ENGINE_VERSION,
         "report_id": report_id,
+        "content_fingerprint": content_fingerprint,
         "investigation_id": inv_id,
         "v05_report_id": v05_report["report_id"],
         "executive_summary": (
@@ -419,6 +562,11 @@ async def run_v06_decision_quality(
         "observed_facts": observed_facts,
         "inferences": inferences,
         "hypotheses": hypotheses,
+        "cannot_conclude": cannot_conclude,
+        "evaluation_limitations": [
+            "Synthetic/offline replay scope only; no live telemetry or sensor health verified.",
+            "Deterministic rule outputs do not reflect real-LLM reasoning accuracy or cost.",
+        ],
         "timeline": v05_report["attack_chain_reconstruction"]["timeline"],
         "evidence_graph": v05_report["evidence_graph"],
         "proposals": v05_report["proposals"],
@@ -458,7 +606,13 @@ async def run_v06_decision_quality(
     return result
 
 
-async def list_v06_reports(db: AsyncSession, *, tenant_id: UUID, limit: int = 20) -> list[dict[str, Any]]:
+async def list_v06_reports(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
     stmt = (
         select(GraphNodeRow)
         .where(
@@ -467,6 +621,7 @@ async def list_v06_reports(db: AsyncSession, *, tenant_id: UUID, limit: int = 20
             GraphNodeRow.node_type == "v06_decision_report",
         )
         .order_by(GraphNodeRow.created_at.desc())
+        .offset(max(0, offset))
         .limit(max(1, min(limit, 100)))
     )
     rows = (await db.execute(stmt)).scalars().all()

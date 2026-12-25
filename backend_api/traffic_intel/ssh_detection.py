@@ -42,14 +42,24 @@ class SshDetectionConfig:
         return asdict(self)
 
 
-def _parse_ts(value: str) -> datetime:
+def _safe_parse_ts(value: str) -> datetime | None:
     raw = (value or "").strip()
+    if not raw:
+        return None
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
-    dt = datetime.fromisoformat(raw)
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _parse_ts(value: str) -> datetime:
+    dt = _safe_parse_ts(value)
+    return dt if dt is not None else datetime.max.replace(tzinfo=timezone.utc)
 
 
 def _stable_id(prefix: str, key: str) -> str:
@@ -176,7 +186,10 @@ def _dedupe_events(events: list[NormalizedTrafficEvent]) -> list[NormalizedTraff
     seen: dict[str, NormalizedTrafficEvent] = {}
     for ev in events:
         seen[ev.event_id] = ev
-    return sorted(seen.values(), key=lambda e: (_parse_ts(e.timestamp), e.event_id))
+    return sorted(
+        seen.values(),
+        key=lambda e: ((dt := _safe_parse_ts(e.timestamp)) is None, dt or datetime.max.replace(tzinfo=timezone.utc), e.event_id),
+    )
 
 
 def _build_proposal(

@@ -739,17 +739,20 @@ async def run_v06_decision_quality_route(
 @router.get("/v06/reports")
 async def list_v06_reports_route(
     limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(require_capability("alerts:read")),
     db: AsyncSession = Depends(get_db),
 ):
     """List persisted V0.6 decision-quality reports for the authenticated tenant."""
     from backend_api.runtime.v06_decision_quality import list_v06_reports
 
-    items = await list_v06_reports(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    items = await list_v06_reports(db, tenant_id=_tenant_uuid(current_user), limit=limit, offset=offset)
     return success_response(
         data={
             "items": items,
             "total": len(items),
+            "limit": limit,
+            "offset": offset,
             "enforcement_enabled": False,
             "enforcement_executed": False,
             "is_simulated": True,

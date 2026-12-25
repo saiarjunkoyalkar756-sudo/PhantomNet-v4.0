@@ -1,0 +1,212 @@
+{
+  "dataset_id": "v07-independent-synthetic-eval-v1",
+  "provenance": "Independently authored offline synthetic scenarios for V0.7 trust & decision-quality evaluation. Distinct from tests/test_v06_decision_quality.py development fixtures.",
+  "safety_note": "Offline synthetic records only. Zero live traffic, zero external hosts, RFC 5737 TEST-NET-2/3 addresses.",
+  "split": "held_out_evaluation",
+  "scenarios": [
+    {
+      "id": "v07-s01-benign-multi-source",
+      "category": "benign_activity",
+      "expect_disputed": false,
+      "expect_outcome": "insufficient_evidence",
+      "expect_evidence_status": "no_rule_findings_in_supplied_events",
+      "expect_severity": "low",
+      "events": [
+        {"event_id": "ind-b-1", "ts": "2026-12-26T08:00:00Z", "src": "203.0.113.10", "dst": "host-alpha", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 443}},
+        {"event_id": "ind-b-2", "ts": "2026-12-26T08:00:05Z", "src": "203.0.113.10", "dst": "host-alpha", "proto": "TLS", "prov": "offline_replay:zeek", "meta": {"service": "ssl", "dest_port": 443}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s02-ambiguous-failures-only",
+      "category": "ambiguous_evidence",
+      "expect_disputed": false,
+      "expect_outcome": "consensus",
+      "expect_severity": "medium",
+      "events": [
+        {"event_id": "ind-amb-1", "ts": "2026-12-26T08:01:00Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-amb-2", "ts": "2026-12-26T08:01:02Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-amb-3", "ts": "2026-12-26T08:01:04Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-amb-4", "ts": "2026-12-26T08:01:06Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-amb-5", "ts": "2026-12-26T08:01:08Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-amb-6", "ts": "2026-12-26T08:01:10Z", "src": "203.0.113.21", "dst": "host-beta", "proto": "TCP", "prov": "offline_replay:zeek", "meta": {"service": "ssh", "dest_port": 22}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s03-contradictory-agent-findings",
+      "category": "contradictory_agent_findings",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "expect_challenge_status": "rejected",
+      "expect_severity": "critical",
+      "events": [
+        {"event_id": "ind-ct-1", "ts": "2026-12-26T08:02:00Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-ct-2", "ts": "2026-12-26T08:02:01Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-ct-3", "ts": "2026-12-26T08:02:02Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-ct-4", "ts": "2026-12-26T08:02:03Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-ct-5", "ts": "2026-12-26T08:02:04Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-ct-6", "ts": "2026-12-26T08:02:20Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_accepted", "dest_port": 22}},
+        {"event_id": "ind-ct-7", "ts": "2026-12-26T08:02:21Z", "src": "203.0.113.33", "dst": "host-gamma", "proto": "TCP", "prov": "offline_replay:zeek", "meta": {"service": "ssh", "dest_port": 22}}
+      ],
+      "extra_claims": [
+        {"claim_id": "ind-clm-bad", "claim_type": "compromise_suspected", "statement": "Unverified extra claim", "supporting_event_ids": ["ghost-ev-404"]}
+      ],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s04-duplicate-evidence",
+      "category": "duplicate_evidence",
+      "expect_disputed": false,
+      "expect_outcome": "insufficient_evidence",
+      "expect_min_duplicate_ids": 1,
+      "events": [
+        {"event_id": "ind-dup-1", "ts": "2026-12-26T08:03:00Z", "src": "203.0.113.44", "dst": "host-delta", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 80}},
+        {"event_id": "ind-dup-1", "ts": "2026-12-26T08:03:00Z", "src": "203.0.113.44", "dst": "host-delta", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 80}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s05-missing-evidence",
+      "category": "missing_evidence",
+      "expect_disputed": false,
+      "expect_outcome": "insufficient_evidence",
+      "expect_evidence_status": "no_source_events",
+      "events": [],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s06-incorrect-evidence-ref",
+      "category": "incorrect_evidence_reference",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "expect_challenge_status": "rejected",
+      "events": [
+        {"event_id": "ind-inc-1", "ts": "2026-12-26T08:05:00Z", "src": "203.0.113.55", "dst": "host-eps", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}}
+      ],
+      "extra_claims": [
+        {"claim_id": "ind-clm-wrong-content", "claim_type": "compromise_suspected", "statement": "Claims compromise citing only a failed login", "supporting_event_ids": ["ind-inc-1"]}
+      ],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s07-fabricated-evidence-ref",
+      "category": "fabricated_evidence_reference",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "expect_challenge_status": "rejected",
+      "events": [
+        {"event_id": "ind-fab-1", "ts": "2026-12-26T08:06:00Z", "src": "203.0.113.66", "dst": "host-zeta", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 443}}
+      ],
+      "extra_claims": [
+        {"claim_id": "ind-clm-fab", "claim_type": "compromise_suspected", "statement": "Fabricated reference", "supporting_event_ids": ["does-not-exist-777"]}
+      ],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s08-malformed-timestamps",
+      "category": "malformed_timestamps",
+      "expect_disputed": false,
+      "expect_outcome": "insufficient_evidence",
+      "expect_malformed_ts": true,
+      "events": [
+        {"event_id": "ind-ts-1", "ts": "not-a-timestamp", "src": "203.0.113.77", "dst": "host-eta", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 8080}},
+        {"event_id": "ind-ts-2", "ts": "2026-12-26T08:07:05Z", "src": "203.0.113.77", "dst": "host-eta", "proto": "TCP", "prov": "offline_replay:zeek", "meta": {"service": "http", "dest_port": 8080}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s09-incomplete-context",
+      "category": "incomplete_investigation_context",
+      "expect_disputed": false,
+      "expect_outcome": "insufficient_evidence",
+      "expect_missing_ts": true,
+      "events": [
+        {"event_id": "ind-miss-1", "ts": "", "src": "203.0.113.88", "dst": "host-theta", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 22}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s10-partial-agent-failure",
+      "category": "partial_agent_failure",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "events": [
+        {"event_id": "ind-pf-1", "ts": "2026-12-26T08:09:00Z", "src": "203.0.113.99", "dst": "host-iota", "proto": "DNS", "prov": "offline_replay:zeek", "meta": {"query": "example.invalid", "dest_port": 53}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": true
+    },
+    {
+      "id": "v07-s11-high-severity-low-confidence",
+      "category": "high_severity_low_confidence",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "expect_severity": "critical",
+      "expect_confidence_lt": 0.6,
+      "events": [
+        {"event_id": "ind-hl-1", "ts": "2026-12-26T08:10:00Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-hl-2", "ts": "2026-12-26T08:10:01Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-hl-3", "ts": "2026-12-26T08:10:02Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-hl-4", "ts": "2026-12-26T08:10:03Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-hl-5", "ts": "2026-12-26T08:10:04Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-hl-6", "ts": "2026-12-26T08:10:15Z", "src": "203.0.113.111", "dst": "host-kappa", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_accepted", "dest_port": 22}}
+      ],
+      "extra_claims": [
+        {"claim_id": "ind-hl-bad", "claim_type": "compromise_suspected", "statement": "Unsupported assertion", "supporting_event_ids": ["fake-hl-1"]}
+      ],
+      "fail_dns_agent": true
+    },
+    {
+      "id": "v07-s12-low-severity-high-confidence",
+      "category": "low_severity_high_confidence",
+      "expect_disputed": false,
+      "expect_severity": "low",
+      "expect_confidence_gte": 0.7,
+      "events": [
+        {"event_id": "ind-lh-1", "ts": "2026-12-26T08:11:00Z", "src": "203.0.113.120", "dst": "host-lambda", "proto": "TCP", "prov": "offline_replay:firewall", "meta": {"firewall_action": "ALLOW", "dest_port": 443}},
+        {"event_id": "ind-lh-2", "ts": "2026-12-26T08:11:02Z", "src": "203.0.113.120", "dst": "host-lambda", "proto": "TLS", "prov": "offline_replay:zeek", "meta": {"service": "ssl", "dest_port": 443}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s13-unsupported-compromise-assumption",
+      "category": "unsupported_compromise_assumption",
+      "expect_disputed": true,
+      "expect_outcome": "disputed",
+      "expect_challenge_status": "rejected",
+      "events": [
+        {"event_id": "ind-uc-1", "ts": "2026-12-26T08:12:00Z", "src": "203.0.113.130", "dst": "host-mu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-uc-2", "ts": "2026-12-26T08:12:01Z", "src": "203.0.113.130", "dst": "host-mu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}}
+      ],
+      "extra_claims": [
+        {"claim_id": "ind-uc-claim", "claim_type": "compromise_suspected", "statement": "Assumes compromise with zero accepted logins", "supporting_event_ids": ["ind-uc-1", "ind-uc-2"]}
+      ],
+      "fail_dns_agent": false
+    },
+    {
+      "id": "v07-s14-cross-domain-ambiguity",
+      "category": "cross_domain_attack_chain_ambiguity",
+      "expect_disputed": false,
+      "expect_outcome": "consensus",
+      "events": [
+        {"event_id": "ind-cd-1", "ts": "2026-12-26T08:13:00Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "HTTP", "prov": "offline_replay:web", "meta": {"uri": "/admin/../etc/passwd", "status": 404, "dest_port": 80}},
+        {"event_id": "ind-cd-2", "ts": "2026-12-26T08:13:10Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "DNS", "prov": "offline_replay:zeek", "meta": {"query": "example.invalid", "dest_port": 53}},
+        {"event_id": "ind-cd-3", "ts": "2026-12-26T08:13:20Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-cd-4", "ts": "2026-12-26T08:13:21Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-cd-5", "ts": "2026-12-26T08:13:22Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-cd-6", "ts": "2026-12-26T08:13:23Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}},
+        {"event_id": "ind-cd-7", "ts": "2026-12-26T08:13:24Z", "src": "203.0.113.140", "dst": "host-nu", "proto": "TCP", "prov": "offline_replay:auth", "meta": {"outcome": "ssh_auth_failed", "dest_port": 22}}
+      ],
+      "extra_claims": [],
+      "fail_dns_agent": false
+    }
+  ]
+}
