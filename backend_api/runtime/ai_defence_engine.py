@@ -21,6 +21,7 @@ Safety boundaries:
 
 from __future__ import annotations
 
+import os
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -228,23 +229,41 @@ def _optional_llm_summary(
                 f"risk={risk['risk_tier']} ({risk['risk_score']}/100), qa={qa_verdict}."
             ),
         }
-    res = client.complete_chat(
-        system_prompt=(
-            "You are PhantomNet's defensive analysis assistant operating on SYNTHETIC "
-            "offline scenarios only. Never claim real attacks were blocked. Reply in 2 concise sentences."
-        ),
-        messages=[
-            {
-                "role": "user",
-                "content": (
-                    f"Scenario: {scenario_key}. Risk tier: {risk['risk_tier']} ({risk['risk_score']}/100). "
-                    f"Confidence: {risk['confidence']}. QA verdict: {qa_verdict}. Summarize defensive priority."
-                ),
-            }
-        ],
-        temperature=0.1,
-        max_tokens=120,
-    )
+    try:
+        max_tokens = max(32, min(512, int(os.getenv("PHANTOMNET_LLM_MAX_TOKENS_PER_CALL", "120"))))
+    except ValueError:
+        max_tokens = 120
+
+    try:
+        res = client.complete_chat(
+            system_prompt=(
+                "You are PhantomNet's defensive analysis assistant operating on SYNTHETIC "
+                "offline scenarios only. Never claim real attacks were blocked. Reply in 2 concise sentences."
+            ),
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        f"Scenario: {scenario_key}. Risk tier: {risk['risk_tier']} ({risk['risk_score']}/100). "
+                        f"Confidence: {risk['confidence']}. QA verdict: {qa_verdict}. Summarize defensive priority."
+                    ),
+                }
+            ],
+            temperature=0.1,
+            max_tokens=max_tokens,
+        )
+    except Exception:
+        return {
+            "mode": "deterministic_fallback",
+            "provider": client.provider or None,
+            "model": client.model or None,
+            "fallback_reason": "llm_exception",
+            "max_tokens_cap": max_tokens,
+            "summary": (
+                f"LLM call failed; deterministic assessment for '{scenario_key}': "
+                f"risk={risk['risk_tier']} ({risk['risk_score']}/100), qa={qa_verdict}."
+            ),
+        }
     if res.ok and res.text:
         return {
             "mode": "llm",

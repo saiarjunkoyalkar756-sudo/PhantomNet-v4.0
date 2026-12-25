@@ -67,8 +67,14 @@
   - `npm run build` -> **`built in 12.55s` (exit `0`)**
 - Next task: Stage 3 (Hardening: external audit checkpoint design/implementation for tail truncation, LLM timeout/cost caps, auth & tenant isolation audit; Linux tests require Linux host/CI).
 
-## Stage 3 — Hardening (Pending)
-- Linux tests, authentication, tenant isolation, external audit checkpoint, LLM failure & cost limits.
+## Stage 3 — Hardening (Complete Locally — Linux Suite Requires Linux Host/CI)
+- Extended `backend_api/audit_log_collector/integrity.py` with `create_audit_checkpoint()`, `verify_audit_checkpoint()`, and optional `expected_count` / `expected_tail_hash` on `verify_chain()` — **tail truncation (`records[:-1]`) is now detected**.
+- Created `backend_api/audit_log_collector/checkpoint.py` (`FileAuditCheckpointStore`, atomic save/load via `PHANTOMNET_AUDIT_CHECKPOINT_FILE` with HMAC verification and scope isolation).
+- Hardened `backend_api/runtime/ai_defence_engine.py` with `PHANTOMNET_LLM_MAX_TOKENS_PER_CALL` cost cap (clamped `32..512`, default `120`) and graceful `try/except` fallback on LLM timeout/exception.
+- Created `tests/test_stage3_hardening.py` and verified:
+  - `pytest -vv tests/test_stage3_hardening.py tests/test_governance_invariants.py tests/test_ai_defence_engine_ssh_e2e.py tests/test_stage2_product_path_api.py tests/test_tenant_isolation_and_audit_integrity.py` -> **`10 passed, 8 warnings in 14.29s` (exit `0`)**.
+- **Limitation:** Linux-specific tests (`test_wazuh_pilot_forwarder.py`, `test_self_hosted_release_preflight.py`, `tests/unit/test_platform_utils.py`, `tests/linux/test_agent_linux.py`) cannot run on Windows and need a Linux host/CI.
+- Next task: Stage 4 (Read-Only Monitoring) requires written authorization listing which systems may be monitored. Stage 5 (Detection Expansion: web exploitation, scanning, data exfiltration, attack-chain correlation) can be built and tested offline using synthetic fixtures only.
 
 ## Stage 4 — Read-Only Monitoring (Pending)
 - Continuous Zeek, Suricata, auth, web, firewall ingestion; restarts, duplicates, lag, dropped events, sensor health, shadow mode. *(Blocked on written authorization listing systems that may be monitored.)*

@@ -94,13 +94,18 @@ def verify_chain(
     signing_key: str | bytes | None = None,
     require_signature: bool = False,
     expected_key_id: str | None = None,
+    expected_count: int | None = None,
+    expected_tail_hash: str | None = None,
 ) -> bool:
-    """Verify record hashes, links, and optional HMAC signatures.
+    """Verify record hashes, links, optional HMAC signatures, and optional pinned tail anchor.
 
     ``require_signature`` rejects unsigned records. Supplying a signing key verifies each
     record signature in constant time and rejects any record with no signature.
+    Supplying ``expected_count`` and/or ``expected_tail_hash`` detects tail truncation
+    (deletion of trailing audit rows) that a forward hash chain alone cannot catch.
     """
     previous_hash = GENESIS_HASH
+    count = 0
     for record in records:
         try:
             body = {
@@ -132,4 +137,69 @@ def verify_chain(
             if not hmac.compare_digest(signature, expected_signature):
                 return False
         previous_hash = record_hash
+        count += 1
+    if expected_count is not None and count != expected_count:
+        return False
+    if expected_tail_hash is not None and not hmac.compare_digest(previous_hash, expected_tail_hash):
+        return False
     return True
+
+
+def create_audit_checkpoint(
+    records: Iterable[Dict[str, Any]],
+    *,
+    signing_key: str | bytes | None = None,
+    signature_key_id: str | None = None,
+) -> Dict[str, Any]:
+    """Create a pin-able tail checkpoint `(record_count, tail_hash)` for tamper/truncation detection."""
+    items = list(records)
+    count = len(items)
+    tail_hash = str(items[-1]["record_hash"]) if items else GENESIS_HASH
+    body: Dict[str, Any] = {
+        "record_count": count,
+        "tail_hash": tail_hash,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if signing_key is not None:
+        if not signature_key_id:
+            raise ValueError("signature_key_id is required when signing an audit checkpoint")
+        body["signature_key_id"] = signature_key_id
+        body["signature"] = hmac.new(
+            _key_bytes(signing_key), _canonical_json(body).encode("utf-8"), sha256
+        ).hexdigest()
+    return body
+
+
+def verify_audit_checkpoint(
+    checkpoint: Dict[str, Any],
+    *,
+    signing_key: str | bytes | None = None,
+    expected_key_id: str | None = None,
+) -> bool:
+    """Verify the structure and optional HMAC signature of a pinned audit checkpoint."""
+    try:
+        count = int(checkpoint["record_count"])
+        tail_hash = str(checkpoint["tail_hash"])
+        created_at = str(checkpoint["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if count < 0 or len(tail_hash) != 64:
+        return False
+    if signing_key is None:
+        return True
+    sig = checkpoint.get("signature")
+    key_id = checkpoint.get("signature_key_id")
+    if not sig or not key_id:
+        return False
+    if expected_key_id is not None and key_id != expected_key_id:
+        return False
+    unsigned_body = {
+        "record_count": count,
+        "tail_hash": tail_hash,
+        "created_at": created_at,
+        "signature_key_id": key_id,
+    }
+    expected_sig = hmac.new(
+        _key_bytes(signing_key), _canonical_json(unsigned_body).encode("utf-8"), sha256
+    ).hexdigest()
+    return hmac.compare_digest(str(sig), expected_sig)
