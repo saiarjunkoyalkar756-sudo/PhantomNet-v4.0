@@ -1,0 +1,69 @@
+# PhantomNet Autonomous Cyber Defence — Progress Log
+
+- **Repository:** `C:\Users\koyal\Downloads\phantomnet\PhantomNet-v4.0`
+- **Branch:** `feat/platform-v0.2-polish`
+- **Safety Posture:** `enforcement_enabled=false`, `enforcement_executed=false`, `is_simulated=true`. All live adapters (`endpoint_containment`, `aws_security_group_containment`, `wazuh_active_response`, `telemetry_replication`) remain disabled.
+- **Protected Files (never modify/stage):** `backend_api/shared/database.py`, `main.py`, `tests/test_studio_phase5.py`, `backend_api/alembic/versions/a7b8c9d0e1f2_add_exploration_graph.py`, `backend_api/exploration_graph_service/`, `docs/PHASE_U_*`, `files.txt`, `m`.
+
+---
+
+## Verified Commit History (Local, Not Pushed)
+
+| Commit | Summary |
+| --- | --- |
+| `b3ceb32` | Baseline (Phase AP independent final acceptance audit) |
+| `4e112f4` | Live LLM `/workspace` chat, AI defence engine, network AI pillar, D3 graphs, AQ readiness docs |
+| `62d4b60` | Fixed `containment_audit_records.record_id` uniqueness collision (`uuid4().hex[:8]`) + `tests/test_governance_invariants.py` (spies on all 4 live adapters, self-approval, reused approval, wrong target, altered/deleted/reordered chain, tail-truncation limitation) |
+| `3c18032` | Deterministic SSH detection (`ssh_detection.py`), HMAC-SHA256 `account_token` (`authlog_to_replay_jsonl.py`), `log_replay.py` field preservation, locked `tests/fixtures/ssh_heldout_set.json`, Phase 2 & Phase 3 E2E tests |
+| `d919d78` | Wired `detect_ssh_incidents()` & `validate_incident_claims()` into `ai_defence_engine.py`, split Phase 3 into 10 separately named tests (zero assertions removed: `39 -> 45`), updated `test_secret_configuration.py` for conditional `PHANTOMNET_GRAPH_BACKEND=neo4j` |
+| `33e9e5e` | Deleted unused legacy `backend_api/soar_engine/playbooks.py` + added `scripts/evaluate_ssh_heldout.py` + dev-only unit tests |
+| `1f044d2` | Committed formal evaluation definitions (`miss`, `false_positive`, `unsupported_claim`, `crash_or_skip`) |
+
+---
+
+## Stage 1 — SSH
+
+- **Held-out set v1:** `tests/fixtures/ssh_heldout_set.json`
+  - SHA-256: `B2DD257EE9F81F2D5A7D969AC2987993EB83714B85ABACD999A42B9411B74525`
+- **Full collectable pytest suite (`task-4249`, at `33e9e5e`):**
+  - Command: `pytest -q --tb=short --ignore=tests/test_wazuh_pilot_forwarder.py --ignore=tests/linux/test_agent_linux.py --ignore=tests/windows/test_agent_windows.py`
+  - Result: **`11 failed, 811 passed, 6 skipped, 280 warnings in 624.21s`**
+  - Fixed: `test_legacy_soar_engine_boundary.py` (`8/8`), `test_secret_configuration.py` (`6/6`)
+  - Remaining 11 failures: 7 Windows-only environmental (`3x winerror 193` on `.sh` preflight, `4x os.geteuid/getuid` on Windows), 4 order-dependent/flaky (`test_phase7_self_hosted_deployment`, `test_phase_r_integration`, `test_studio_phase2`, protected `test_studio_phase5`) — all 4 passed isolated in clean worktrees at both `b3ceb32` and `62d4b60`.
+- **Single held-out v1 evaluation run (at `1f044d2`):**
+  - Result: **`FAIL`** (`EVAL_EXIT_CODE=1`)
+  - Raw counts: `7` scenarios (`4` attack, `3` benign as labeled), `0` errors, `0` skipped, **`0` misses** (`4/4`), **`2` false positives**, **`0` unsupported claims**, **`0` QA-rejected claims**.
+  - Findings:
+    1. Evaluator labeling flaw in `ho-06-unrelated-activity` and `ho-07-prompt-injection` (both contain 5 failed + 1 accepted SSH login, lacked `labels_include`).
+    2. Real parser ordering bug in `scripts/authlog_to_replay_jsonl.py` (`"invalid user"` matched before `"accepted "`).
+    3. Duplicate `ssh_auth_failures_only` emitted alongside `ssh_password_spraying` in `ho-02`.
+    4. Real LLM comparison not run locally (no API key env var set; no mock substituted).
+- **Fixes applied & verified (zero threshold tuning, v1 held-out untouched):**
+  1. `scripts/authlog_to_replay_jsonl.py`: check `"accepted "` before `"failed password"` / `"invalid user"` so `"Accepted password for invalid user ..."` parses as `ALLOW` / `ssh_auth_accepted`.
+  2. `backend_api/traffic_intel/ssh_detection.py`: track `emitted_sources_spraying` so password spraying does not emit a duplicate `ssh_auth_failures_only` incident.
+  3. `tests/test_ssh_detection_phase2.py`: added 2 dev-only regression tests (`test_accepted_password_for_invalid_user_parses_as_allow`, `test_password_spraying_does_not_emit_duplicate_failures_only`).
+  4. Focused Stage 1 verification suite (`8` files): **`38 passed, 10 warnings in 2.90s` (exit `0`)**.
+- **Status:** Stage 1 code fixes committed locally. **Waiting for a new independent SSH held-out set v2 from owner** (v1 is retired as seen).
+- **Known Limitations:**
+  - Tail truncation of forward hash chain (`records[:-1]`) is not detected by `verify_chain()` alone without an external pinned checkpoint (planned for Stage 3).
+  - Real-model vs. single-agent comparison not yet run locally (no local LLM key configured).
+
+---
+
+## Stage 2 — Product Path (Pending)
+- API + dashboard end-to-end: login -> incident on dashboard -> approve/reject -> simulate -> rollback -> audit.
+
+## Stage 3 — Hardening (Pending)
+- Linux tests, authentication, tenant isolation, external audit checkpoint, LLM failure & cost limits.
+
+## Stage 4 — Read-Only Monitoring (Pending)
+- Continuous Zeek, Suricata, auth, web, firewall ingestion; restarts, duplicates, lag, dropped events, sensor health, shadow mode. *(Blocked on written authorization listing systems that may be monitored.)*
+
+## Stage 5 — Detection Expansion (Pending)
+- Web exploitation, scanning, data exfiltration, attack-chain correlation.
+
+## Stage 6 — Lab Containment (Pending)
+- Isolated lab temporary IP block with approval, allowlist, expiry, rollback, kill switch. *(Blocked on written approval.)*
+
+## Stage 7 — Pilot Readiness (Pending)
+- Deployment guide, backup/restore, load test, security review, known limitations.

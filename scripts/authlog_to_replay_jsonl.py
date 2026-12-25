@@ -72,12 +72,12 @@ def parse_auth_log_line(line: str, *, hmac_key: str | None = None) -> dict[str, 
         return None
 
     low = msg.lower()
-    if "failed password" in low or "invalid user" in low:
-        action = "DENY"
-        outcome = "ssh_auth_failed"
-    elif "accepted " in low:
+    if "accepted " in low:
         action = "ALLOW"
         outcome = "ssh_auth_accepted"
+    elif "failed password" in low or "invalid user" in low:
+        action = "DENY"
+        outcome = "ssh_auth_failed"
     elif "disconnected from" in low or "connection closed" in low:
         action = "CLOSE"
         outcome = "ssh_disconnected"

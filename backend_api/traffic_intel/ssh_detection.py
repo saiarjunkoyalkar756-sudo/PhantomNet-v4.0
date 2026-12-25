@@ -241,6 +241,7 @@ def detect_ssh_incidents(
 
     incidents: list[dict[str, Any]] = []
     emitted_sources_critical: set[tuple[str, str]] = set()
+    emitted_sources_spraying: set[tuple[str, str]] = set()
 
     # 1. Brute force followed by successful login (per source -> destination pair)
     for (src, dst), pair_events in sorted(by_pair.items()):
@@ -355,6 +356,7 @@ def detect_ssh_incidents(
         if len(tokens) >= cfg.spray_min_distinct_accounts:
             eids = [f.event_id for f in in_win]
             dst = in_win[0].destination_id
+            emitted_sources_spraying.add((src, dst))
             claims = [{
                 "claim_id": f"clm-spray-{src}",
                 "claim_type": "account_spray",
@@ -388,9 +390,9 @@ def detect_ssh_incidents(
                 "enforcement_executed": False,
             })
 
-    # 3. Failures-only and slow attempts (skip pairs already escalated as critical)
+    # 3. Failures-only and slow attempts (skip pairs already escalated as critical or spraying)
     for (src, dst), pair_events in sorted(by_pair.items()):
-        if (src, dst) in emitted_sources_critical:
+        if (src, dst) in emitted_sources_critical or (src, dst) in emitted_sources_spraying:
             continue
         failures = [e for e in pair_events if _is_ssh_failure(e)]
         successes = [e for e in pair_events if _is_ssh_success(e)]

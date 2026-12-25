@@ -174,3 +174,24 @@ def test_prompt_injection_in_metadata_is_flagged_as_untrusted_data() -> None:
     assert res["injection_flagged_event_ids"] == [events[0].event_id]
     assert res["enforcement_enabled"] is False
     assert res["enforcement_executed"] is False
+
+
+def test_accepted_password_for_invalid_user_parses_as_allow() -> None:
+    line = "2026-12-25T09:30:01Z host-dev sshd[501]: Accepted password for invalid user dev_edge from 198.51.100.61 port 43001 ssh2"
+    rec = parse_auth_log_line(line, hmac_key=HMAC_KEY)
+    assert rec is not None
+    assert rec["action"] == "ALLOW"
+    assert rec["outcome"] == "ssh_auth_accepted"
+    assert "dev_edge" not in str(rec)
+
+
+def test_password_spraying_does_not_emit_duplicate_failures_only() -> None:
+    lines = [
+        f"2026-12-25T09:40:0{i}Z host-dev sshd[{600+i}]: Failed password for spray_dev_{i} from 203.0.113.71 port {44000+i} ssh2"
+        for i in range(6)
+    ]
+    events = _to_normalized([parse_auth_log_line(ln, hmac_key=HMAC_KEY) for ln in lines])
+    res = detect_ssh_incidents(events)
+    labels = [i["label"] for i in res["incidents"]]
+    assert labels == ["ssh_password_spraying"]
+
