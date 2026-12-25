@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Bot,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { fetchV06ReportsApi } from '@/services/platform.service';
+import { buildInvestigationPath, readInvestigationContext } from '@/utils/investigationContext';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
@@ -21,17 +22,20 @@ const LIFECYCLE_STEPS = [
 ];
 
 export default function UnifiedIntelligenceBanner() {
-  const [latest, setLatest] = useState(null);
+  const [searchParams] = useSearchParams();
+  const urlCtx = readInvestigationContext(searchParams);
+  const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    fetchV06ReportsApi({ limit: 1, offset: 0 })
+    const fetchLimit = urlCtx.reportId || urlCtx.investigationId ? 20 : 1;
+    fetchV06ReportsApi({ limit: fetchLimit, offset: 0 })
       .then((res) => {
         if (!active) return;
         const items = Array.isArray(unwrap(res).items) ? unwrap(res).items : [];
-        setLatest(items[0] || null);
+        setReports(items);
       })
       .catch((err) => {
         if (!active) return;
@@ -43,7 +47,22 @@ export default function UnifiedIntelligenceBanner() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [urlCtx.reportId, urlCtx.investigationId]);
+
+  const requestedMatched =
+    urlCtx.reportId
+      ? reports.find((r) => r.report_id === urlCtx.reportId)
+      : urlCtx.investigationId
+        ? reports.find((r) => r.investigation_id === urlCtx.investigationId)
+        : null;
+  const contextMissing =
+    !loading && !error && (Boolean(urlCtx.reportId || urlCtx.investigationId) && !requestedMatched);
+  const latest = requestedMatched || (urlCtx.reportId || urlCtx.investigationId ? null : reports[0] || null);
+  const navCtx = {
+    investigationId: latest?.investigation_id || urlCtx.investigationId,
+    reportId: latest?.report_id || urlCtx.reportId,
+    source: 'overview',
+  };
 
   const agentEntries = Object.values(latest?.agent_contributions || {});
   const completedAgents = agentEntries.filter((a) => a?.status === 'completed').length;
@@ -73,7 +92,7 @@ export default function UnifiedIntelligenceBanner() {
         </div>
 
         <Link
-          to="/investigations"
+          to={buildInvestigationPath('/investigations', navCtx)}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-3 py-1.5 text-xs font-medium text-[var(--pn-active-text)] hover:opacity-90"
         >
           Open Investigation Hub
@@ -87,7 +106,7 @@ export default function UnifiedIntelligenceBanner() {
           return (
             <div key={step.label} className="flex items-center gap-1.5">
               <Link
-                to={step.to}
+                to={buildInvestigationPath(step.to, navCtx)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--soc-line)] bg-[var(--soc-canvas)] px-2.5 py-1 text-[11px] text-[var(--soc-muted)] hover:border-[var(--soc-line-strong)] hover:text-[var(--soc-text)]"
               >
                 <Icon className="h-3 w-3 text-[var(--soc-teal)]" aria-hidden="true" />
@@ -101,12 +120,23 @@ export default function UnifiedIntelligenceBanner() {
         })}
       </nav>
 
+      {urlCtx.hasInvalid && (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Ignored malformed investigation/report identifier in URL.
+        </div>
+      )}
+
       {error ? (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
           {error}
         </div>
       ) : loading ? (
         <div role="status" className="text-xs text-[var(--soc-muted)]">Loading latest intelligence report…</div>
+      ) : contextMissing ? (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Requested investigation/report context was not found for this tenant.{' '}
+          <Link to="/overview" className="underline">Show latest report</Link>.
+        </div>
       ) : !latest ? (
         <div className="rounded-lg border border-dashed border-[var(--soc-line)] px-3 py-2.5 text-xs text-[var(--soc-muted)]">
           No persisted investigation report yet. Replay offline logs in{' '}

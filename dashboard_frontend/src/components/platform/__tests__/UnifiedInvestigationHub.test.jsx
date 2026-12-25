@@ -177,4 +177,38 @@ describe('UnifiedInvestigationHub', () => {
       expect(screen.getByText('ev-pg-29')).toBeTruthy();
     });
   });
+
+  it('restores deep-linked report_id and flags missing report context', async () => {
+    fetchV06ReportsApi.mockResolvedValueOnce({
+      data: {
+        data: {
+          items: [
+            {
+              report_id: 'rpt-keep-1',
+              investigation_id: 'inv-keep-1',
+              executive_summary: 'Deep-linked report',
+              consensus: { outcome: 'consensus', reasons: [] },
+              risk_intelligence: { severity: 'low', confidence: 0.8 },
+              evidence_intelligence: { quality: 'high', missing_evidence: [] },
+              agent_contributions: {},
+              agent_disagreements: [],
+              independent_challenge: { challenge_status: 'accepted', challenges: [] },
+              timeline: [],
+            },
+          ],
+          total: 1,
+        },
+      },
+    });
+    fetchV05ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
+
+    render(
+      <MemoryRouter initialEntries={['/investigations?investigation_id=inv-missing&report_id=rpt-missing']}>
+        <UnifiedInvestigationHub />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('was not found or is not accessible');
+    });
+  });
 });

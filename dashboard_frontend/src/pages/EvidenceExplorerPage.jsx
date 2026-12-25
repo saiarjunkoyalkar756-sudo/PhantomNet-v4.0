@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { buildInvestigationPath, readInvestigationContext } from '../utils/investigationContext';
 import {
   Clock,
   ExternalLink,
@@ -42,6 +43,8 @@ const TYPE_STYLES = {
 };
 
 const EvidenceExplorerPage = () => {
+  const [searchParams] = useSearchParams();
+  const urlCtx = readInvestigationContext(searchParams);
   const [tab, setTab] = useState('overview');
   const [overview, setOverview] = useState(null);
   const [items, setItems] = useState([]);
@@ -53,7 +56,7 @@ const EvidenceExplorerPage = () => {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [syntheticFilter, setSyntheticFilter] = useState('');
-  const [focusId, setFocusId] = useState('');
+  const [focusId, setFocusId] = useState(urlCtx.evidenceId || '');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -402,7 +405,7 @@ const EvidenceExplorerPage = () => {
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </Link>
                 <Link
-                  to="/investigations"
+                  to={buildInvestigationPath('/investigations', { ...urlCtx, evidenceId: selectedDetail.item.evidence_id, source: 'evidence' })}
                   className="inline-flex items-center gap-1 font-medium text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline"
                 >
                   Investigation Workspace

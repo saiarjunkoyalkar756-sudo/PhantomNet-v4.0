@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  buildInvestigationPath,
+  mergeInvestigationSearchParams,
+  readInvestigationContext,
+} from '@/utils/investigationContext';
 import {
   AlertTriangle,
   Bot,
@@ -38,10 +43,12 @@ const OUTCOME_STYLE = {
 const TIMELINE_PAGE_SIZE = 25;
 
 export default function UnifiedInvestigationHub() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlCtx = readInvestigationContext(searchParams);
   const [tab, setTab] = useState('overview');
   const [reports, setReports] = useState([]);
   const [v05Reports, setV05Reports] = useState([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(urlCtx.reportId || '');
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +59,8 @@ export default function UnifiedInvestigationHub() {
   const mountedRef = useRef(true);
   const reqSeqRef = useRef(0);
   const tabRefs = useRef({});
+  const urlCtxRef = useRef(urlCtx);
+  urlCtxRef.current = urlCtx;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -74,9 +83,17 @@ export default function UnifiedInvestigationHub() {
       const v05Items = Array.isArray(unwrap(v05Res).items) ? unwrap(v05Res).items : [];
       setReports(v06Items);
       setV05Reports(v05Items);
-      setSelectedId((prev) =>
-        prev && v06Items.some((r) => r.report_id === prev) ? prev : v06Items[0]?.report_id || '',
-      );
+      const curCtx = urlCtxRef.current;
+      setSelectedId((prev) => {
+        if (curCtx.reportId) {
+          return v06Items.some((r) => r.report_id === curCtx.reportId) ? curCtx.reportId : '';
+        }
+        if (curCtx.investigationId) {
+          const match = v06Items.find((r) => r.investigation_id === curCtx.investigationId);
+          return match ? match.report_id : '';
+        }
+        return prev && v06Items.some((r) => r.report_id === prev) ? prev : v06Items[0]?.report_id || '';
+      });
     } catch (err) {
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
       setError(err?.response?.data?.detail || err?.message || 'Unable to load unified investigation reports.');
@@ -90,6 +107,18 @@ export default function UnifiedInvestigationHub() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Keep selectedId in sync on browser Back/Forward
+  useEffect(() => {
+    if (reports.length === 0) return;
+    if (urlCtx.reportId) {
+      const match = reports.find((r) => r.report_id === urlCtx.reportId);
+      setSelectedId(match ? match.report_id : '');
+    } else if (urlCtx.investigationId) {
+      const match = reports.find((r) => r.investigation_id === urlCtx.investigationId);
+      setSelectedId(match ? match.report_id : '');
+    }
+  }, [urlCtx.reportId, urlCtx.investigationId, reports]);
 
   const handleRun = async () => {
     if (running) return;
@@ -129,10 +158,27 @@ export default function UnifiedInvestigationHub() {
     }
   };
 
+  const contextMissing =
+    !loading &&
+    !error &&
+    Boolean(urlCtx.reportId || urlCtx.investigationId) &&
+    !reports.some(
+      (r) =>
+        (urlCtx.reportId && r.report_id === urlCtx.reportId) ||
+        (!urlCtx.reportId && urlCtx.investigationId && r.investigation_id === urlCtx.investigationId),
+    );
   const selected = useMemo(
-    () => reports.find((r) => r.report_id === selectedId) || reports[0] || null,
-    [reports, selectedId],
+    () =>
+      contextMissing
+        ? null
+        : reports.find((r) => r.report_id === selectedId) || reports[0] || null,
+    [reports, selectedId, contextMissing],
   );
+  const navCtx = {
+    investigationId: selected?.investigation_id || urlCtx.investigationId,
+    reportId: selected?.report_id || urlCtx.reportId,
+    source: 'investigations',
+  };
   const linkedV05 = useMemo(
     () =>
       selected
@@ -206,8 +252,18 @@ export default function UnifiedInvestigationHub() {
               aria-label="Select historical investigation report"
               value={selected?.report_id || ''}
               onChange={(e) => {
-                setSelectedId(e.target.value);
+                const nextId = e.target.value;
+                const match = reports.find((r) => r.report_id === nextId);
+                setSelectedId(nextId);
                 setEvidencePage(0);
+                setSearchParams(
+                  mergeInvestigationSearchParams(searchParams, {
+                    reportId: nextId,
+                    investigationId: match?.investigation_id || '',
+                    source: 'investigations',
+                  }),
+                  { replace: false },
+                );
               }}
               className="h-8 rounded-md border border-[var(--soc-line)] bg-[var(--soc-canvas)] px-2 text-xs text-[var(--soc-text)]"
             >
@@ -283,6 +339,25 @@ export default function UnifiedInvestigationHub() {
       {error && (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
           {error}
+        </div>
+      )}
+
+      {urlCtx.hasInvalid && (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Ignored malformed investigation/report identifier in URL.
+        </div>
+      )}
+
+      {contextMissing && (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Requested investigation/report was not found or is not accessible for this tenant.{' '}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setSearchParams(new URLSearchParams(), { replace: false })}
+          >
+            Clear URL filter
+          </button>
         </div>
       )}
 
@@ -374,13 +449,33 @@ export default function UnifiedInvestigationHub() {
                   {(selected.cannot_conclude || []).map((item, i) => (
                     <div key={`cc-${i}`} className="text-[11px] text-[var(--soc-faint)]">• {item}</div>
                   ))}
-                  <Link
-                    to="/evidence"
-                    className="mt-2 inline-flex items-center gap-1 font-medium text-[var(--soc-teal)] hover:underline"
-                  >
-                    Open Evidence Explorer
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </Link>
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <Link
+                      to={buildInvestigationPath('/evidence', navCtx)}
+                      className="inline-flex items-center gap-1 font-medium text-[var(--soc-teal)] hover:underline"
+                    >
+                      Open Evidence Explorer
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      to={buildInvestigationPath('/overview', navCtx)}
+                      className="font-medium text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline"
+                    >
+                      Overview
+                    </Link>
+                    <Link
+                      to={buildInvestigationPath('/traffic-intelligence', navCtx)}
+                      className="font-medium text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline"
+                    >
+                      Traffic Intelligence
+                    </Link>
+                    <Link
+                      to={buildInvestigationPath('/defence-readiness', navCtx)}
+                      className="font-medium text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline"
+                    >
+                      Defence Readiness
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
@@ -396,7 +491,10 @@ export default function UnifiedInvestigationHub() {
                   duplicates={selected.evidence_intelligence?.duplicate_event_ids ?? 0} ·
                   malformed_ts={(selected.evidence_intelligence?.malformed_timestamp_event_ids || []).length}
                 </span>
-                <Link to="/evidence" className="font-sans font-medium text-[var(--soc-teal)] hover:underline">
+                <Link
+                  to={buildInvestigationPath('/evidence', navCtx)}
+                  className="font-sans font-medium text-[var(--soc-teal)] hover:underline"
+                >
                   Inspect full Evidence Explorer
                 </Link>
               </div>

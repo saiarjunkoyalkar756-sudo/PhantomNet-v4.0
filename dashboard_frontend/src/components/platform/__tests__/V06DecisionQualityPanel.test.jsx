@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import V06DecisionQualityPanel from '../V06DecisionQualityPanel';
+
+const renderPanel = (initialEntry = '/defence-readiness') =>
+  render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <V06DecisionQualityPanel />
+    </MemoryRouter>,
+  );
 
 const fetchV06ReportsApi = vi.fn();
 const runV06AnalysisApi = vi.fn();
@@ -17,7 +25,7 @@ describe('V06DecisionQualityPanel', () => {
 
   it('renders empty state when no V0.6 decision reports exist', async () => {
     fetchV06ReportsApi.mockResolvedValueOnce({ data: { data: { items: [], total: 0 } } });
-    render(<V06DecisionQualityPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/No V0.6 decision reports yet/i)).toBeTruthy();
     });
@@ -25,7 +33,7 @@ describe('V06DecisionQualityPanel', () => {
 
   it('renders error state when backend fails', async () => {
     fetchV06ReportsApi.mockRejectedValueOnce({ response: { data: { detail: 'v06 unavailable' } } });
-    render(<V06DecisionQualityPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText('v06 unavailable')).toBeTruthy();
     });
@@ -94,7 +102,7 @@ describe('V06DecisionQualityPanel', () => {
         },
       },
     });
-    render(<V06DecisionQualityPanel />);
+    renderPanel();
     await waitFor(() => {
       expect(screen.getByText(/inv-v06-1/)).toBeTruthy();
       expect(screen.getByText(/fp:abcdef123456/)).toBeTruthy();

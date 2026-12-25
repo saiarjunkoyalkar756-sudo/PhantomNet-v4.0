@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { buildInvestigationPath, readInvestigationContext } from '../utils/investigationContext';
 import {
   Activity,
   Bot,
@@ -42,6 +43,8 @@ const LABEL_BADGES = {
 };
 
 const TrafficIntelligencePage = () => {
+  const [searchParams] = useSearchParams();
+  const urlCtx = readInvestigationContext(searchParams);
   const [tab, setTab] = useState('overview');
   const [overview, setOverview] = useState(null);
   const [events, setEvents] = useState([]);
@@ -202,6 +205,27 @@ const TrafficIntelligencePage = () => {
       {error && (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
           {error}
+        </div>
+      )}
+
+      {(urlCtx.investigationId || urlCtx.reportId || urlCtx.hasInvalid) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-3 py-2 text-xs">
+          <span className="soc-mono text-[var(--soc-text)]">
+            {urlCtx.hasInvalid
+              ? 'Ignored malformed investigation/report identifier in URL.'
+              : `Context: ${urlCtx.investigationId || 'n/a'} · ${urlCtx.reportId || 'n/a'}`}
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link to={buildInvestigationPath('/investigations', { ...urlCtx, source: 'traffic-intelligence' })} className="text-[var(--soc-teal)] hover:underline">
+              Investigation Hub
+            </Link>
+            <Link to={buildInvestigationPath('/evidence', { ...urlCtx, source: 'traffic-intelligence' })} className="text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline">
+              Evidence Explorer
+            </Link>
+            <Link to={buildInvestigationPath('/defence-readiness', { ...urlCtx, source: 'traffic-intelligence' })} className="text-[var(--soc-muted)] hover:text-[var(--soc-text)] hover:underline">
+              Defence Readiness
+            </Link>
+          </div>
         </div>
       )}
 

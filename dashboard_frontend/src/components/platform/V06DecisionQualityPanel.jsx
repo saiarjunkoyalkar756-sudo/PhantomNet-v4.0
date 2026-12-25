@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Info, Loader2, Play, RefreshCw, Scale, ShieldCheck } from 'lucide-react';
 import { fetchV06ReportsApi, runV06AnalysisApi } from '@/services/platform.service';
+import { mergeInvestigationSearchParams, readInvestigationContext } from '@/utils/investigationContext';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
 
@@ -11,8 +13,12 @@ const OUTCOME_STYLE = {
 };
 
 const V06DecisionQualityPanel = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlCtx = readInvestigationContext(searchParams);
+  const urlCtxRef = useRef(urlCtx);
+  urlCtxRef.current = urlCtx;
   const [reports, setReports] = useState([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(urlCtx.reportId || '');
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -25,13 +31,34 @@ const V06DecisionQualityPanel = () => {
       const data = unwrap(res);
       const items = Array.isArray(data.items) ? data.items : [];
       setReports(items);
-      setSelectedId((prev) => (prev && items.some((r) => r.report_id === prev) ? prev : items[0]?.report_id || ''));
+      const curCtx = urlCtxRef.current;
+      setSelectedId((prev) => {
+        if (curCtx.reportId) {
+          return items.some((r) => r.report_id === curCtx.reportId) ? curCtx.reportId : '';
+        }
+        if (curCtx.investigationId) {
+          const match = items.find((r) => r.investigation_id === curCtx.investigationId);
+          return match ? match.report_id : '';
+        }
+        return prev && items.some((r) => r.report_id === prev) ? prev : items[0]?.report_id || '';
+      });
     } catch (err) {
       setError(err?.response?.data?.detail || err?.message || 'Unable to load V0.6 decision reports.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (reports.length === 0) return;
+    if (urlCtx.reportId) {
+      const match = reports.find((r) => r.report_id === urlCtx.reportId);
+      setSelectedId(match ? match.report_id : '');
+    } else if (urlCtx.investigationId) {
+      const match = reports.find((r) => r.investigation_id === urlCtx.investigationId);
+      setSelectedId(match ? match.report_id : '');
+    }
+  }, [urlCtx.reportId, urlCtx.investigationId, reports]);
 
   useEffect(() => {
     load();
@@ -89,7 +116,19 @@ const V06DecisionQualityPanel = () => {
             <select
               aria-label="Select historical decision report"
               value={selected?.report_id || ''}
-              onChange={(e) => setSelectedId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                const match = reports.find((r) => r.report_id === nextId);
+                setSelectedId(nextId);
+                setSearchParams(
+                  mergeInvestigationSearchParams(searchParams, {
+                    reportId: nextId,
+                    investigationId: match?.investigation_id || '',
+                    source: 'defence-readiness',
+                  }),
+                  { replace: false },
+                );
+              }}
               className="h-8 rounded-md border border-[var(--soc-line)] bg-[var(--soc-canvas)] px-2 text-xs text-[var(--soc-text)]"
             >
               {reports.map((r) => (
