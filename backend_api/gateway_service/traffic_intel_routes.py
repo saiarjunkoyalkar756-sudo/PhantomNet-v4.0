@@ -626,3 +626,20 @@ async def analyze_intrusion_chains_route(
     events = await load_all_tenant_events(db, tenant_id=_tenant_uuid(current_user))
     result = correlate_attack_chains(events)
     return success_response(data=result)
+
+
+@router.post("/core/analyze", status_code=status.HTTP_201_CREATED)
+async def run_unified_core_route(
+    use_llm: bool = Query(default=False),
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run the V0.4 Unified Intelligence & Autonomous Defence Core over tenant events."""
+    from backend_api.runtime.defence_core import run_unified_defence_core
+    from backend_api.traffic_intel.store import load_all_tenant_events
+
+    tid = _tenant_uuid(current_user)
+    events = await load_all_tenant_events(db, tenant_id=tid)
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
+    result = await run_unified_defence_core(db, tenant_id=tid, events=events, actor=actor, use_llm=use_llm)
+    return success_response(data=result)
