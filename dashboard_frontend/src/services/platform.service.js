@@ -269,3 +269,16 @@ export const fetchDefenceEngineStatusApi = () => api.get('/platform/defence-engi
 export const fetchDefenceEngineRunsApi = (params = {}) => api.get('/platform/defence-engine/runs', { params });
 export const runDefenceEngineApi = (payload = {}) => api.post('/platform/defence-engine/run', payload);
 export const sendWorkspaceChatApi = (payload) => api.post('/platform/workspace/chat', payload);
+
+// Stage 2: SSH Incidents Lifecycle (Simulation-Only)
+export const analyzeSshIncidentsApi = () => api.post('/platform/traffic-intelligence/ssh/analyze', {});
+export const fetchSshIncidentsApi = (params = {}) =>
+  api.get('/platform/traffic-intelligence/ssh/incidents', { params });
+export const reviewSshIncidentApi = (incidentId, payload) =>
+  api.post(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/review`, payload);
+export const simulateSshIncidentApi = (incidentId) =>
+  api.post(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/simulate`, {});
+export const rollbackSshIncidentApi = (incidentId) =>
+  api.post(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/rollback`, {});
+export const fetchSshIncidentAuditApi = (incidentId) =>
+  api.get(`/platform/traffic-intelligence/ssh/incidents/${encodeURIComponent(incidentId)}/audit`);

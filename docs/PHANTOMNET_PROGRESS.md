@@ -50,8 +50,22 @@
 
 ---
 
-## Stage 2 — Product Path (Pending)
-- API + dashboard end-to-end: login -> incident on dashboard -> approve/reject -> simulate -> rollback -> audit.
+## Stage 2 — Product Path (Complete Locally — Not Yet Deployed to VPS)
+- Created `backend_api/traffic_intel/ssh_incident_service.py` (zero DB migrations; uses `GraphNodeRow(graph_scope="ssh_incident")` + `ExecutionEventRepository` + `append_record`/`verify_chain`).
+- Added 6 tenant-scoped endpoints on `backend_api/gateway_service/traffic_intel_routes.py`:
+  - `POST /api/platform/traffic-intelligence/ssh/analyze`
+  - `GET /api/platform/traffic-intelligence/ssh/incidents`
+  - `POST /api/platform/traffic-intelligence/ssh/incidents/{id}/review` (blocks self-approval -> `403`)
+  - `POST /api/platform/traffic-intelligence/ssh/incidents/{id}/simulate` (requires approved -> `403`; zero live adapter calls)
+  - `POST /api/platform/traffic-intelligence/ssh/incidents/{id}/rollback` (restores `normal`)
+  - `GET /api/platform/traffic-intelligence/ssh/incidents/{id}/audit` (returns chain + `chain_valid`)
+- **Real bug fixed:** `POST /api/platform/traffic-intelligence/replay` was missing `await db.commit()` after `ingest_synthetic_events()`.
+- Created `dashboard_frontend/src/components/platform/SshIncidentsPanel.jsx`, wired API helpers in `platform.service.js`, and mounted inside `DefenceReadinessPage.jsx` (all labeled `Simulation-Only · enforcement=false`).
+- Verified:
+  - `pytest -vv tests/test_stage2_product_path_api.py` -> **`1 passed, 1 warning in 1.33s` (exit `0`)**
+  - `npm run lint` -> **`0` errors, `0` warnings (exit `0`)**
+  - `npm run build` -> **`built in 12.55s` (exit `0`)**
+- Next task: Stage 3 (Hardening: external audit checkpoint design/implementation for tail truncation, LLM timeout/cost caps, auth & tenant isolation audit; Linux tests require Linux host/CI).
 
 ## Stage 3 — Hardening (Pending)
 - Linux tests, authentication, tenant isolation, external audit checkpoint, LLM failure & cost limits.

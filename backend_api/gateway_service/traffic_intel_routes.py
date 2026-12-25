@@ -465,6 +465,7 @@ async def replay_offline_logs_route(
             raw_events=accepted,
             actor=str(getattr(current_user, "username", "operator")),
         )
+        await db.commit()
     return success_response(
         data={
             "mode": "offline_log_replay",
@@ -475,3 +476,139 @@ async def replay_offline_logs_route(
             "rejected": rejected,
         }
     )
+
+
+@router.post("/ssh/analyze", status_code=status.HTTP_201_CREATED)
+async def analyze_ssh_incidents_route(
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run deterministic SSH rules over persisted tenant events and persist incidents (simulation-only)."""
+    from backend_api.traffic_intel.ssh_incident_service import analyze_and_persist_ssh_incidents
+
+    result = await analyze_and_persist_ssh_incidents(
+        db,
+        tenant_id=_tenant_uuid(current_user),
+        actor=str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator")),
+    )
+    return success_response(data=result)
+
+
+@router.get("/ssh/incidents")
+async def list_ssh_incidents_route(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """List tenant-scoped SSH incidents with timeline, evidence, QA, proposal, and approval state."""
+    from backend_api.traffic_intel.ssh_incident_service import list_ssh_incidents
+
+    items = await list_ssh_incidents(db, tenant_id=_tenant_uuid(current_user), limit=limit)
+    return success_response(
+        data={
+            "items": items,
+            "total": len(items),
+            "enforcement_enabled": False,
+            "enforcement_executed": False,
+            "is_simulated": True,
+        }
+    )
+
+
+@router.post("/ssh/incidents/{incident_id}/review")
+async def review_ssh_incident_route(
+    incident_id: str,
+    body: dict,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Human approve/reject gate (blocks self-approval)."""
+    from backend_api.traffic_intel.ssh_incident_service import review_ssh_incident
+
+    decision = str(body.get("decision") or "").strip().lower()
+    reason = str(body.get("reason") or "")
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
+    try:
+        item = await review_ssh_incident(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            incident_id=incident_id,
+            decision=decision,
+            actor=actor,
+            reason=reason,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return success_response(data=item)
+
+
+@router.post("/ssh/incidents/{incident_id}/simulate")
+async def simulate_ssh_incident_route(
+    incident_id: str,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Execute simulation-only containment (requires approved incident; zero live adapter calls)."""
+    from backend_api.traffic_intel.ssh_incident_service import simulate_ssh_incident
+
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
+    try:
+        item = await simulate_ssh_incident(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            incident_id=incident_id,
+            actor=actor,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return success_response(data=item)
+
+
+@router.post("/ssh/incidents/{incident_id}/rollback")
+async def rollback_ssh_incident_route(
+    incident_id: str,
+    current_user: User = Depends(require_capability("cases:write")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rollback simulated containment state back to normal."""
+    from backend_api.traffic_intel.ssh_incident_service import rollback_ssh_incident
+
+    actor = str(getattr(current_user, "username", None) or getattr(current_user, "email", "operator"))
+    try:
+        item = await rollback_ssh_incident(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            incident_id=incident_id,
+            actor=actor,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return success_response(data=item)
+
+
+@router.get("/ssh/incidents/{incident_id}/audit")
+async def get_ssh_incident_audit_route(
+    incident_id: str,
+    current_user: User = Depends(require_capability("alerts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return tamper-evident audit chain and verification result for an SSH incident."""
+    from backend_api.traffic_intel.ssh_incident_service import get_ssh_incident_audit
+
+    try:
+        data = await get_ssh_incident_audit(
+            db,
+            tenant_id=_tenant_uuid(current_user),
+            incident_id=incident_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return success_response(data=data)

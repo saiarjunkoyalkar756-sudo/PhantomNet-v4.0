@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import AIDefenceEnginePanel from '../components/platform/AIDefenceEnginePanel';
+import SshIncidentsPanel from '../components/platform/SshIncidentsPanel';
 import {
   evaluateDetectionsApi,
   fetchDefenceOverviewApi,
@@ -285,6 +286,7 @@ const DefenceReadinessPage = () => {
             ))}
           </div>
           <AIDefenceEnginePanel />
+          <SshIncidentsPanel />
         </div>
       ) : tab === 'telemetry' ? (
         <div className="space-y-2">
