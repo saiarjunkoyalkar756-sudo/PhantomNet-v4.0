@@ -1,0 +1,56 @@
+name: Verify Anonymous Fresh Install
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: verify-install-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Anonymous clone at tested SHA
+        run: |
+          rm -rf /tmp/pn-fresh
+          git clone --depth 1 "https://github.com/${{ github.repository }}.git" /tmp/pn-fresh
+          cd /tmp/pn-fresh
+          git rev-parse HEAD
+
+      - name: Run ./install.sh (non-interactive, adapters disabled)
+        working-directory: /tmp/pn-fresh
+        run: |
+          bash -n install.sh
+          ./install.sh --allow-root
+
+      - name: Verify health endpoint responds HTTP 200
+        working-directory: /tmp/pn-fresh
+        run: |
+          API_PORT="$(grep -E '^PHANTOMNET_API_PORT=' deploy/community/.env | cut -d= -f2- || echo 8001)"
+          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/health")"
+          echo "Health HTTP status: ${STATUS}"
+          test "${STATUS}" = "200"
+
+      - name: Scan container logs for accidental secret patterns
+        working-directory: /tmp/pn-fresh
+        run: |
+          docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env logs --no-color > /tmp/pn-logs.txt
+          if grep -E "(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY)" /tmp/pn-logs.txt; then
+            echo "ERROR: Potential secret detected in container logs!" >&2
+            exit 1
+          fi
+          echo "OK: Zero secret pattern matches in container logs."
+
+      - name: Tear down stack and clean volumes
+        if: always()
+        working-directory: /tmp/pn-fresh
+        run: |
+          docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env down -v || true
+          rm -f /tmp/pn-logs.txt
