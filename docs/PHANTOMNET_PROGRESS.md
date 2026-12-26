@@ -103,3 +103,12 @@
 
 ## Stage 7 — Pilot Readiness (Pending)
 - Deployment guide, backup/restore, load test, security review, known limitations.
+
+## Gap 1 — Live Traffic Analysis (Local Watcher Complete — Real Windows Firewall Log Needs Owner Admin Step)
+- **Check performed:** `C:\Windows\System32\LogFiles\Firewall\pfirewall.log` is `NOT FOUND` on this PC (Windows Firewall dropped/allowed logging is disabled; enabling it requires an admin command — not executed without owner approval).
+- **Reused components:** `phantomnet_agent/windows_collector.py`, `backend_api/traffic_intel/shadow_ingestor.py` (`load_authorized_paths`, `MonitoringAuthorizationError`), `backend_api/traffic_intel/unified_pipeline.py` (`parse_pfirewall_line`), `detect_port_scanning` (`intrusion_detectors.py`), `detect_ssh_incidents` (`ssh_detection.py`).
+- **Built:** `scripts/live_windows_firewall_watcher.py` (authorization-gated, localhost-only API guard, restart-safe byte-offset cursor, SHA-256 dedup ring, log-rotation reset, zero live adapters) + `tests/test_gap1_live_firewall_watcher.py`.
+- **Verified:**
+  - `pytest -vv tests/test_gap1_live_firewall_watcher.py` -> `3 passed` (exit `0`)
+  - `pytest -q tests/test_stage4_shadow_ingestor.py tests/test_stage5_detection_expansion.py tests/test_stage5_intrusion_api.py` -> `7 passed, 1 warning` (exit `0`)
+- **Limitation / Waiting on Owner:** Real live VPS Tailscale scan verification (`< 60s` alert with no manual import) requires owner approval to enable Windows Firewall logging to `pfirewall.log` (admin PowerShell command) and supply a written authorization JSON file listing `C:\Windows\System32\LogFiles\Firewall\pfirewall.log`.
