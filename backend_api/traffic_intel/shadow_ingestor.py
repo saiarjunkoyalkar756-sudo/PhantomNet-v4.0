@@ -51,7 +51,10 @@ class MonitoringAuthorizationError(PermissionError):
 
 
 def load_authorized_paths(auth_file: str | Path | None) -> frozenset[Path]:
-    """Load resolved allowlisted log paths from an explicit written authorization JSON file."""
+    """Load resolved allowlisted log paths from an explicit written authorization JSON file.
+
+    Enforces `authorized == true`, optional `expires_at` (UTC ISO-8601), and exact resolved path allowlist.
+    """
     if not auth_file:
         return frozenset()
     p = Path(auth_file)
@@ -60,6 +63,11 @@ def load_authorized_paths(auth_file: str | Path | None) -> frozenset[Path]:
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("authorized") is not True:
         return frozenset()
+    expires_raw = data.get("expires_at")
+    if expires_raw is not None:
+        expires_dt = _parse_ts(str(expires_raw))
+        if expires_dt is None or expires_dt <= _utc_now():
+            return frozenset()
     raw_paths = data.get("authorized_log_paths") or []
     if not isinstance(raw_paths, list):
         return frozenset()

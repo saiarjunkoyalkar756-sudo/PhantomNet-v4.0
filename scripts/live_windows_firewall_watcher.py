@@ -196,6 +196,7 @@ class LiveFirewallWatcher:
 
         return {
             "log_path": str(self.log_path),
+            "mode": "live_readonly",
             "new_events_count": len(parsed_events),
             "deduplicated_count": dedup_count,
             "dropped_count": dropped_count,
@@ -205,7 +206,8 @@ class LiveFirewallWatcher:
             "api_delivery": api_delivery,
             "enforcement_enabled": False,
             "enforcement_executed": False,
-            "is_simulated": True,
+            "is_simulated": False,
+            "is_synthetic": False,
         }
 
 

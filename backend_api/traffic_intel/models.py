@@ -45,7 +45,7 @@ class SyntheticTrafficEventInput(BaseModel):
     event_category: EventCategory = "app_request"
     direction: EventDirection = "internal"
     metadata: dict[str, Any] = Field(default_factory=dict)
-    is_synthetic: Literal[True] = True
+    is_synthetic: bool = True
     provenance: str = Field(default="synthetic_fixture", min_length=1, max_length=128)
     scenario: str = Field(default="manual_synthetic", min_length=1, max_length=64)
 
@@ -95,7 +95,7 @@ class NormalizedTrafficEvent(BaseModel):
     event_category: EventCategory
     direction: EventDirection
     metadata: dict[str, Any] = Field(default_factory=dict)
-    is_synthetic: Literal[True] = True
+    is_synthetic: bool = True
     provenance: str
     scenario: str
 
@@ -113,7 +113,7 @@ class CorrelationGroup(BaseModel):
     event_ids: list[str]
     event_count: int
     summary: str
-    is_synthetic: Literal[True] = True
+    is_synthetic: bool = True
 
 
 class TrafficClassification(BaseModel):
@@ -129,7 +129,7 @@ class TrafficClassification(BaseModel):
     correlation_id: str | None = None
     rule_version: str = RULE_VERSION
     timestamp: str
-    is_synthetic: Literal[True] = True
+    is_synthetic: bool = True
 
 
 class EvidenceRecord(BaseModel):
@@ -143,7 +143,7 @@ class EvidenceRecord(BaseModel):
     supporting_event_ids: list[str]
     provenance_sources: list[str]
     note: str
-    is_synthetic: Literal[True] = True
+    is_synthetic: bool = True
 
 
 class TrafficAnalysisTaskRequest(BaseModel):
