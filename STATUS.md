@@ -1,21 +1,35 @@
 # PhantomNet Session Status
 
 - **Updated:** 2026-12-26
-- **Branch:** `feat/platform-v0.2-polish`
-- **Remote Push / Deploy:** None (local-only commits for owner review)
+- **Canonical Remote:** `origin` (`https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git`)
+- **Do NOT push to:** `phantomnet` remote (separate live project)
+- **Pushed `main` SHA:** `c3341f12a1dff095a82e8859f718febbbe1df03b`
+- **Pushed Signed Tag `v0.1.0`:** `184f6a527ab614404ed21fa26ee3f37394d34136` (`TAG_MODE=signed`)
 - **Safety Invariants:** `enforcement_enabled=false`, `enforcement_executed=false`, `is_simulated=true`, `can_self_approve=false`, all 4 live adapters disabled.
 
 ## Done
-- **Blueprint P0–P2 (`a194c3d`, `6ca6550`, `15cd1df`):** Governance docs, ADRs, incident kit, `install.sh` / `update.sh` / `backup.sh`, `phantomnet-cli` (`health`/`doctor`), `scripts/check_security_invariants.py`, `security-invariants.yml`, `release.yml`, `docs/README.md`, `docs/threat-model.md`, `docs/BENCHMARKS.md`, `docs/COMPARISON.md`, `.github/social-preview.svg`.
-- **T1–T7 (`4f51474`):** `docs/REPO_GO_LIVE_CHECKLIST.md`, `docs/LICENSE_DECISION.md`, `scripts/release_preflight.sh`, `RELEASE_NOTES_v0.1.0.md`, `README.md` v3, `docs/screenshots/README.md`, `CONTRIBUTING.md`, `docs/ISSUE_SEEDS.md`, `CODE_OF_CONDUCT.md` escalation path, `.github/workflows/ci-hardening.yml`, `scripts/capture_screenshots.sh`, `scripts/record_demo.md`, `docs/BENCHMARK_RUNBOOK.md`.
-- **T0 (V2.4):** Fixed `_normalize_zeek_ts` / `_safe_int` overflow handling in `unified_pipeline.py`, added `422` `ValueError` guard in `replay_offline_logs_route`, fixed legacy+new pagination dedupe in `investigation_repository.py`. Verified: `35` backend tests passing (`3` skipped), `25/25` frontend Vitest files (`78/78` tests; 3 initially timed out under parallel load, passed `3/3` on retry), ESLint exit `0`, Vite build exit `0` (`3447` modules), `check_security_invariants.py` exit `0`.
+- **T9 (`d29bd2d`):** Applied canonical `MIT` `LICENSE`, SPDX headers on 10 load-bearing files, marked `ADR-0001` Accepted.
+- **T10 (`e4c8ab4`):** Generated `.github/social-preview.png` (`1280×640`) and wrote `docs/GO_LIVE_MANUAL_STEPS.md`.
+- **T11 (`b8b9119`):** Added `.github/workflows/verify-install.yml` (clean-runner anonymous clone + `./install.sh` + HTTP `200` + log secret scan).
+- **T12 (`72b774e`):** Cut `## [0.1.0] - 2026-12-26` in `CHANGELOG.md` and added `.github/workflows/verify-release.yml` (anonymous pull by tag & digest + `SHA256SUMS`/SBOM check).
+- **T14 (`c3341f1`):** Updated `README.md` badges/clone URL and `CONTRIBUTING.md` clone URL to `PhantomNet-v4.0`.
+- **T15 (`18db972`):** Published root `ROADMAP.md` (`v0.1` / `v0.2` / `v0.3`).
+- **Push verified (`git ls-remote origin`):** Both `refs/heads/main` and signed `refs/tags/v0.1.0` pushed cleanly (exit `0`).
 
-## Blocked (Owner Decisions / Remote Actions)
-- **DECISION REQUIRED: OWNER** — Choose license in `docs/LICENSE_DECISION.md` (`MIT` vs. `AGPL-3.0` vs. `Apache-2.0+CLA`).
-- **Owner GitHub actions** (`docs/REPO_GO_LIVE_CHECKLIST.md`): consolidate sibling repo, rename default branch to `main`, upload PNG of `.github/social-preview.svg`, enable Discussions & Private Vulnerability Reporting, configure branch protection.
-- **Owner release & proof actions:** push + signed tag `v0.1.0` + verify anonymous GHCR pull, capture 9 screenshots + 20s GIF + Linux VM benchmark results.
+## GitHub Actions URLs to Watch (`gh` CLI not installed locally)
+- All runs: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions`
+- `security-invariants.yml`: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/security-invariants.yml`
+- `ci-hardening.yml`: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/ci-hardening.yml`
+- `verify-install.yml`: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/verify-install.yml`
+- `release.yml`: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/release.yml`
+- `verify-release.yml`: `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/verify-release.yml`
+- Dependabot notice from push (20 alerts: 2 critical, 5 high, 10 moderate, 3 low): `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/security/dependabot`
+
+## BLOCKED-ON-OWNER (Manual Web UI — `gh` CLI absent)
+- Complete `docs/GO_LIVE_MANUAL_STEPS.md`: confirm repo visibility is **Public**, upload `.github/social-preview.png`, set description & topics, enable Discussions (seed 2 posts) + Private Vulnerability Reporting, configure branch protection on `main`, seed the 5 issues from `docs/ISSUE_SEEDS.md`.
+- Capture 9 real screenshots + 20s GIF (`scripts/capture_screenshots.sh`, `scripts/record_demo.md`) and run Linux VM benchmark (`docs/BENCHMARK_RUNBOOK.md`).
+- Triage the 20 Dependabot alerts reported by GitHub on push.
 
 ## Next
-1. Owner reviews commits `a194c3d`..HEAD and completes `docs/LICENSE_DECISION.md`.
-2. Owner executes `docs/REPO_GO_LIVE_CHECKLIST.md` and triggers first tagged release (`./scripts/release_preflight.sh v0.1.0`).
-3. Capture real screenshots/GIF (`scripts/capture_screenshots.sh`, `scripts/record_demo.md`) and run Linux VM benchmark (`docs/BENCHMARK_RUNBOOK.md`).
+1. Watch the 5 GitHub Actions workflows above to green and paste their exact run URLs here.
+2. Complete `docs/GO_LIVE_MANUAL_STEPS.md` and capture screenshots/GIF/benchmarks.
