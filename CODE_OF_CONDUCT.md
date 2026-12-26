@@ -32,6 +32,9 @@ Actions may include:
 3. **Temporary Ban** from community spaces
 4. **Permanent Ban** from the repository and community channels
 
+### Maintainer Escalation Path
+If a report involves a contributor or requires urgent review, email `conduct.phantomnet@protonmail.com` with subject `[CONDUCT-ESCALATION]`. The project maintainer (`@saiarjunkoyalkar756-sudo`) acknowledges escalations within 72 hours and documents private resolution outcomes.
+
 ## Attribution
 
 This Code of Conduct is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1.

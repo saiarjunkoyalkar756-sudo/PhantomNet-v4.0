@@ -61,11 +61,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Generate CycloneDX SBOM and SHA256SUMS
+      - name: Generate SBOM (cyclonedx-py + syft) and SHA256SUMS
         run: |
           python -m pip install --upgrade pip cyclonedx-bom
           cyclonedx-py requirements requirements.txt -o sbom.json
-          sha256sum sbom.json > SHA256SUMS
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+          syft dir:. -o cyclonedx-json=syft-sbom.json
+          sha256sum sbom.json syft-sbom.json > SHA256SUMS
 
       - name: Attest build provenance
         if: github.event_name == 'push'
