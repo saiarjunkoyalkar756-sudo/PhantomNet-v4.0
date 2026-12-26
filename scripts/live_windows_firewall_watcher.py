@@ -17,8 +17,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -83,10 +86,38 @@ class LiveFirewallWatcher:
         self.state_file = state_file
         self.tenant_id = tenant_id or uuid4()
         self.api_url = _assert_loopback_url(api_url)
+        self._api_token = (os.getenv("PHANTOMNET_LOCAL_API_TOKEN") or "").strip()
         self.scan_min_distinct_ports = scan_min_distinct_ports
         self.scan_window_seconds = scan_window_seconds
         self._state = self._load_state()
         self._events_buffer: list[NormalizedTrafficEvent] = []
+
+    def _post_replay_to_localhost(self, raw_pfirewall_lines: list[str]) -> dict[str, Any]:
+        """Deliver newly parsed pfirewall lines to the localhost-only replay API.
+
+        Never logs or returns bearer tokens; fails honestly (`delivered=False`) on error.
+        """
+        if not self.api_url or not raw_pfirewall_lines:
+            return {"attempted": False, "delivered": False}
+        endpoint = f"{self.api_url}/api/platform/traffic-intelligence/replay"
+        headers = {"Content-Type": "application/json"}
+        if self._api_token:
+            headers["Authorization"] = f"Bearer {self._api_token}"
+        body = json.dumps({"lines_by_source": {"pfirewall": raw_pfirewall_lines}}).encode("utf-8")
+        req = urllib.request.Request(endpoint, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                return {
+                    "attempted": True,
+                    "delivered": 200 <= resp.status < 300,
+                    "status_code": resp.status,
+                }
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {
+                "attempted": True,
+                "delivered": False,
+                "error_type": type(exc).__name__,
+            }
 
     def _load_state(self) -> dict[str, Any]:
         if not self.state_file.is_file():
@@ -119,6 +150,7 @@ class LiveFirewallWatcher:
                     new_offset = fh.tell()
 
         parsed_events: list[NormalizedTrafficEvent] = []
+        raw_accepted_lines: list[str] = []
         dedup_count = 0
         dropped_count = 0
 
@@ -137,6 +169,7 @@ class LiveFirewallWatcher:
                 dropped_count += 1
                 continue
             parsed_events.append(ev)
+            raw_accepted_lines.append(stripped)
 
         self._events_buffer.extend(parsed_events)
         # Keep bounded rolling buffer
@@ -147,9 +180,15 @@ class LiveFirewallWatcher:
             scan_window_seconds=self.scan_window_seconds,
         )
         scan_findings = detect_port_scanning(self._events_buffer, config=cfg)
-        ssh_incidents = detect_ssh_incidents(self._events_buffer)
+        ssh_result = detect_ssh_incidents(self._events_buffer)
+        ssh_incidents = (
+            list(ssh_result.get("incidents") or [])
+            if isinstance(ssh_result, dict)
+            else list(ssh_result or [])
+        )
 
-        alerts = list(scan_findings) + list(ssh_incidents)
+        alerts = list(scan_findings) + ssh_incidents
+        api_delivery = self._post_replay_to_localhost(raw_accepted_lines) if alerts else {"attempted": False, "delivered": False}
         self._state["offset"] = new_offset
         self._state["seen_hashes"] = sorted(seen)[-5000:]
         self._state["alerts_emitted"] = int(self._state.get("alerts_emitted", 0)) + len(alerts)
@@ -163,6 +202,7 @@ class LiveFirewallWatcher:
             "scan_alert_count": len(scan_findings),
             "auth_alert_count": len(ssh_incidents),
             "alerts": alerts,
+            "api_delivery": api_delivery,
             "enforcement_enabled": False,
             "enforcement_executed": False,
             "is_simulated": True,

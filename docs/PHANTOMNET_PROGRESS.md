@@ -112,3 +112,22 @@
   - `pytest -vv tests/test_gap1_live_firewall_watcher.py` -> `3 passed` (exit `0`)
   - `pytest -q tests/test_stage4_shadow_ingestor.py tests/test_stage5_detection_expansion.py tests/test_stage5_intrusion_api.py` -> `7 passed, 1 warning` (exit `0`)
 - **Limitation / Waiting on Owner:** Real live VPS Tailscale scan verification (`< 60s` alert with no manual import) requires owner approval to enable Windows Firewall logging to `pfirewall.log` (admin PowerShell command) and supply a written authorization JSON file listing `C:\Windows\System32\LogFiles\Firewall\pfirewall.log`.
+
+## Honest 0–10 Scorecard (Evidence-Based Only — Updated After Localhost Delivery Fix)
+
+| Area | Score | Evidence / Why Not Higher |
+| --- | :---: | --- |
+| Detection | `5/10` | `evaluate_v07_independent.py` (`14/14`), `evaluate_v05_suite.py` (`TP=4, FP=0, TN=4, FN=0`), `test_gap1_live_firewall_watcher.py` (`5/5`). All synthetic; zero real-world live accuracy data. |
+| Speed | `2/10` | Unit tests fast; zero Linux VM throughput/latency benchmarks measured yet. |
+| Investigation | `6/10` | 9-agent decision quality, QA citation rejection, lifecycle governance, relational `InvestigationRepository` (`35` backend tests passing). Real-LLM benchmark `NOT_OPERATIONALLY_VERIFIED`. |
+| Response | `4/10` | Approval gate, no self-approval, HMAC audit chain, rollback, all 4 adapters verified disabled default `"false"`. Zero live lab containment executed. |
+| Reliability | `4/10` | Cursor persistence, dedup, overflow guards (`7e7e911`), watcher API failure handled honestly (`delivered=False`). Zero 72-hour continuous run yet. |
+| Security | `4/10` | `check_security_invariants.py` exit `0`, loopback binds, zero secret leaks. Open risks: non-`HttpOnly` JWT cookies (`authStore.js`), VPS auto-auth discrepancy, 20 Dependabot alerts, exposed chat keys need rotation. |
+| Usability | `6/10` | `README` v3, `install.sh`/`update.sh`/`backup.sh`, `phantomnet-cli doctor`, `6/6` UI views render cleanly (`25/25` Vitest files). Missing real 9 screenshots/GIF and live clean-runner CI confirmation. |
+| External proof | `0/10` | Stays `0` until independent outside testers and a pilot user verify it. |
+
+## Gap 1 Iteration — Localhost API Delivery & Benign Alert Bug Fix
+- **Exit test:** multi-port scan delivers to localhost replay API, benign single-port traffic emits `0` alerts, connection failure reports `delivered=False` without crashing or leaking `PHANTOMNET_LOCAL_API_TOKEN`.
+- **Real bug found & fixed:** `detect_ssh_incidents()` returns a dict, not a list of incidents — iterating `list(ssh_incidents)` previously emitted 11 false auth alerts on benign traffic! Fixed to read `ssh_result.get("incidents") or []`.
+- **Verified:** `pytest -vv -p no:cacheprovider tests/test_gap1_live_firewall_watcher.py` -> **`5 passed in 4.39s`** (exit `0`).
+- **Needs from owner:** approve enabling Windows Firewall logging (`Set-NetFirewallProfile ...`) + written authorization JSON file for `pfirewall.log` to run the live Tailscale VPS scan test.

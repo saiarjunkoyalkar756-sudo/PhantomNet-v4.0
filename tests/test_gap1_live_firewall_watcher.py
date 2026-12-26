@@ -81,3 +81,48 @@ def test_detects_vps_port_scan_and_deduplicates_across_restart(tmp_path: Path) -
     res2 = watcher2.poll_once()
     assert res2["new_events_count"] == 0
     assert res2["scan_alert_count"] == 0
+
+
+def test_benign_single_port_traffic_emits_no_alerts(tmp_path: Path) -> None:
+    log_file = tmp_path / "pfirewall.log"
+    header = "#Version: 1.5\n#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path\n"
+    benign = [
+        "2026-12-26 13:16:01 ALLOW TCP 192.168.1.5 192.168.1.1 51000 443 128 - - - - - - - SEND",
+        "2026-12-26 13:16:02 ALLOW TCP 192.168.1.5 192.168.1.1 51001 443 128 - - - - - - - SEND",
+    ]
+    log_file.write_text(header + "\n".join(benign) + "\n", encoding="utf-8")
+    auth = _write_auth(tmp_path, log_file)
+    watcher = LiveFirewallWatcher(log_path=log_file, state_file=tmp_path / "state.json", auth_file=auth, tenant_id=uuid4())
+    res = watcher.poll_once()
+    assert res["new_events_count"] == 2
+    assert res["scan_alert_count"] == 0
+    assert res["auth_alert_count"] == 0
+    assert res["api_delivery"] == {"attempted": False, "delivered": False}
+
+
+def test_localhost_api_failure_reports_honestly_without_leaking_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    secret_token = "tok-never-leak-987654321"
+    monkeypatch.setenv("PHANTOMNET_LOCAL_API_TOKEN", secret_token)
+    log_file = tmp_path / "pfirewall.log"
+    header = "#Version: 1.5\n#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path\n"
+    scan_lines = [
+        f"2026-12-26 13:17:{10 + i:02d} DROP TCP 100.64.0.10 100.64.0.2 51234 {port} 0 S 0 0 0 - - - RECEIVE"
+        for i, port in enumerate([21, 22, 23, 80, 443, 445, 3389, 8080, 8443])
+    ]
+    log_file.write_text(header + "\n".join(scan_lines) + "\n", encoding="utf-8")
+    auth = _write_auth(tmp_path, log_file)
+
+    # Unused loopback port guarantees honest connection failure (no mock needed)
+    watcher = LiveFirewallWatcher(
+        log_path=log_file,
+        state_file=tmp_path / "state.json",
+        auth_file=auth,
+        tenant_id=uuid4(),
+        api_url="http://127.0.0.1:59999",
+    )
+    res = watcher.poll_once()
+    assert res["scan_alert_count"] >= 1
+    assert res["api_delivery"]["attempted"] is True
+    assert res["api_delivery"]["delivered"] is False
+    assert res["api_delivery"]["error_type"]
+    assert secret_token not in json.dumps(res)
