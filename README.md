@@ -1,236 +1,155 @@
-# PhantomNet v4.0
+# PhantomNet
 
-> **Capable, composable, yours.** A self-hosted AI agent platform with optional, governed security operations (SOC) modules.
->
-> **Community Self-Hosting Quick Start:** See [docs/OPEN_SOURCE_SELF_HOSTING.md](docs/OPEN_SOURCE_SELF_HOSTING.md) and `deploy/community/docker-compose.yml` for the PostgreSQL-first community installation guide (with optional `--profile worker`, `--profile streaming`, and `--profile neo4j`).
->
-> **Runtime Configuration (Phases I4 / M2 / O):** Readiness probes (`GET /ready`) require PostgreSQL (`database`) and Redis by default (`PHANTOMNET_REQUIRE_REDIS=true`). Kafka/Redpanda and Neo4j are optional unless explicitly enabled (`PHANTOMNET_ENABLE_KAFKA=true`, `PHANTOMNET_ENABLE_NEO4J=true`, or `PHANTOMNET_GRAPH_BACKEND=neo4j`). Execution budgets are configured via `PHANTOMNET_MAX_TASK_DURATION_SEC`, `PHANTOMNET_MAX_WORKFLOW_DURATION_SEC`, `PHANTOMNET_MAX_AGENT_TURNS`, `PHANTOMNET_MAX_TASK_TOKENS`, and `PHANTOMNET_MAX_TENANT_TOKENS` (documented in `deploy/community/.env.example`).
+> Self-hosted, open-source SOC with evidence-bound detection and governed, fail-closed response — the defensive mirror of autonomous red-team platforms.
 
-PhantomNet v4.0 is a composable SOC platform built for security teams that want a practical alternative to vendor lock-in. It brings together canonical security-event ingestion, correlation and MITRE-aligned evidence, endpoint inventory, case workflows, controlled breach-and-attack simulation (BAS), threat context, graph analysis, and operator-facing dashboards.
+[![CI](https://img.shields.io/badge/CI-workflow%20configured-blue)](.github/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0--draft-lightgrey)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Security Policy](https://img.shields.io/badge/security-disclosure%20policy-informational)](SECURITY.md)
+[![Docs](https://img.shields.io/badge/docs-repository%20docs-blue)](docs/ARCHITECTURE.md)
 
-The project is designed around a simple operational principle: **automate context and evidence; govern high-impact response.** Detection and correlation can be fast, but containment actions such as blocking, isolating, or terminating require approval and HMAC-signed audit evidence. If required approval or audit evidence is unavailable, containment fails closed.
+PhantomNet is a composable, self-hosted security operations platform for engineering and security teams who want inspectable detections, canonical evidence lineage, and human-governed response without vendor lock-in. Every detection binds to canonical event references and MITRE ATT&CK evidence; high-impact response actions (`block`, `isolate`, `terminate`) require human approval and HMAC-signed audit records, and **fail closed** if either is missing or invalid.
 
-## Platform at a Glance
+> **Status note (honest scope):** All validation currently committed in this repository is offline, synthetic, or Docker-lab dry-run validation. Live containment adapters remain **disabled by default**. See [Claims Policy & Scope](#scope-and-honest-claims).
 
-| Area | Capability |
+## The Mirror (Positioning)
+
+| Red side (ARTEX-class offensive automation) | Blue side (PhantomNet) |
 |---|---|
-| Event pipeline | Versioned canonical event schema, normalization, durable detection records, and broker-ready ingestion boundaries. |
-| Detection and triage | BAS scenarios, MITRE-aligned detection evidence, correlation workflows, and analyst-ready alert states. |
-| Case operations | Case lifecycle and governed playbook transitions for investigation and response. |
-| Endpoint coverage | Asset inventory, endpoint telemetry ingestion, and Wazuh-compatible forwarder registration and streaming boundaries. |
-| Response governance | Human approval for high-impact actions, HMAC-signed containment audit records, verification, rollback, and fail-closed behavior. |
-| Cloud containment | Governed AWS Security Group containment adapter with LocalStack-oriented integration coverage. |
-| Threat context | Attack-path analysis, regional telemetry replication boundaries, tenant isolation, and integrity checks. |
-| Operator experience | A React/Vite SOC dashboard and a Next.js portal with dedicated user and administrator views. |
-| Resilience | Isolated SQLite regression harnesses plus a Docker-host recovery topology for broker and PostgreSQL restart validation. |
+| Planner dispatches intents | Correlation engine evaluates versioned rules ([docs](docs/governed-correlation-engineering.md)) |
+| Workers run real tools | Specialist agents & governed BAS scenarios run in controlled scope ([docs](docs/PHASE_5_ANALYST_OPERATIONS.md)) |
+| Findings bind request/response proof | Detections bind canonical events and MITRE evidence ([docs](docs/PHASE_4_EVIDENCE_INTEGRATION.md)) |
+| Interception gate approves commands | Approval gate signs containment requests ([docs](docs/PHASE_6_GOVERNED_RESPONSE_READINESS.md)) |
+| Exploration / asset graph tracks state | Evidence graph + optional Neo4j profile track lineage ([docs](docs/ARCHITECTURE.md)) |
+| Noise governor paces targets | Bounded alert suppression paces analysts ([docs](docs/governed-correlation-engineering.md)) |
 
-## Security Model
+## Quick Start (Community Profile — 15 Minutes)
 
-PhantomNet is deliberately conservative where it matters. A simulation, alert, or enrichment result does not independently authorize an impactful response. High-impact containment requests are approved by a human workflow and must generate signed audit evidence before the adapter can execute.
-
-| Control | Expected behavior |
-|---|---|
-| Human approval | `block`, `isolate`, and `terminate` actions require a recorded approval decision. |
-| Audit integrity | Response lifecycle records are HMAC signed and verified as a chain. |
-| Fail-closed containment | Missing or invalid approval/audit evidence prevents containment execution. |
-| Tenant boundaries | Correlation, response, and audit workflows use tenant-scoped contracts and isolation checks. |
-| Test isolation | Automated Python tests use isolated SQLite state; external dependencies are mocked or explicitly gated. |
-| Secret handling | Runtime credentials and signing keys are supplied through environment variables, not embedded in source. |
-
-> **Safe use notice:** BAS and response functionality must be run only against systems you own or are explicitly authorized to test. The benchmark harnesses are non-destructive and use simulated adapters; they are not authorization to conduct live attack activity.
-
-## Architecture
-
-PhantomNet uses independently deployable components with clear integration boundaries. The production topology can use PostgreSQL for durable records, Redis for supporting state, Redpanda/Kafka for event transport, and Neo4j for graph-driven context. Unit and regression tests intentionally substitute isolated SQLite state and simulated adapters to make correctness repeatable without contacting external infrastructure.
-
-```text
-Endpoint agents / BAS / forwarders
-                │
-                ▼
-      Event normalization + canonical schema
-                │
-                ▼
-       Broker ingestion + correlation engine
-                │
-       ┌────────┴────────┐
-       ▼                 ▼
-Detections, alerts,    Asset and graph
-cases, audit evidence  context and attack paths
-       │
-       ▼
-Governed response workflow
-(approval → signed audit → adapter → verification / rollback)
-       │
-       ▼
-SOC dashboard and operator portal
-```
-
-The detailed architecture and event contracts are documented in [Architecture](docs/ARCHITECTURE.md), [Event Bus Schema](docs/EVENT_BUS_SCHEMA.md), and [Runtime Security Posture](docs/runtime-security-posture.md).
-
-## Repository Layout
-
-```text
-PhantomNet-v4.0/
-├── backend_api/              FastAPI services, correlation, SOAR, IAM, and shared security controls
-├── dashboard_frontend/       React + Vite SOC dashboard
-├── phantomnet-website/       Next.js public site and operator portals
-├── phantomnet_agent/         Endpoint telemetry, local analysis, and response-agent boundary
-├── features/                 Optional intelligence, recovery, and trust-fabric modules
-├── scripts/                  Benchmarks and isolated recovery-validation runners
-├── tests/                    Cross-service regression and validation tests
-├── docs/                     Architecture, deployment, operations, and security runbooks
-├── docker-compose.yml        Primary Compose topology
-└── docker-compose.recovery-validation.yml
-                              Internal-only recovery-validation topology
-```
-
-## Quick Start: Validate the Codebase
-
-The following workflow is the fastest way to verify the repository locally. It exercises the isolated test suite and compiles both web interfaces without starting a production-like deployment.
-
-### Prerequisites
-
-| Dependency | Validated development baseline | Used for |
-|---|---|---|
-| Python | Python 3.12 | Backend, agents, tests, and benchmark harnesses |
-| Node.js | Node 22 | Dashboard and portal builds |
-| npm | Current Node-compatible npm | Frontend dependency installation and quality checks |
-| Docker Engine + Compose v2 | Required only for Compose and recovery-host validation | Full service topology and restart validation |
+> **Prerequisites:** Linux/WSL2/macOS with Docker Engine + Compose v2 and `openssl`.
 
 ```bash
-# Clone and enter the repository.
 git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
 cd Phantomnet
 
-# Create an isolated Python environment and install repository dependencies.
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+# Generates fresh secrets into .env (mode 0600), keeps response adapters disabled,
+# starts PostgreSQL-first community compose, and waits for healthchecks.
+./install.sh
 
-# Run the complete isolated regression suite.
-python3 -m pytest -q -p no:cacheprovider
+# Or inspect / run the Compose profile directly:
+cp deploy/community/.env.example deploy/community/.env
+# edit deploy/community/.env with strong random values
+docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env up -d --build
 ```
 
-The isolated regression suite includes unit, contract, runtime, API, and schema tests (some tests are environment-gated for Linux/Docker/LocalStack). Run the command above for the exact count on your platform.
+Optional additive profiles (never required for the default laptop-class install):
+- `--profile worker` — dedicated PostgreSQL-backed durable worker
+- `--profile streaming` — Redpanda Kafka-compatible broker
+- `--profile neo4j` — optional Neo4j graph backend (`PHANTOMNET_GRAPH_BACKEND=neo4j`)
 
-### Build the Operator Interfaces
+See [deploy/community/docker-compose.yml](deploy/community/docker-compose.yml) and [docs/OPEN_SOURCE_SELF_HOSTING.md](docs/OPEN_SOURCE_SELF_HOSTING.md) for details.
 
-The frontend projects ship committed `package-lock.json` files. Use `npm ci` for a reproducible checkout; use `npm install` only when intentionally updating dependencies and commit the resulting lockfile change.
+## What You Get (Proof-Linked Capabilities)
 
-```bash
-# React/Vite SOC dashboard
-cd dashboard_frontend
-npm install
-npm run lint
-npm run build
-
-# Next.js public site and operator portal
-cd ../phantomnet-website
-npm install
-npm run lint
-npm run build
-```
-
-The dashboard's production bundle uses an explicit 600 kB vendor-chunk budget. This keeps the intentionally separated React vendor bundle visible while preventing an expected bundle-size message from obscuring real build regressions.
-
-## Local Development and Deployment
-
-Use Docker Compose only with non-production environment values. Secrets, passwords, HMAC keys, and provider credentials must be passed through the environment or an untracked local environment file.
-
-```bash
-# On an operator-controlled Docker host, validate protected configuration without printing secrets.
-# This requires a 0600 lab or production environment file and keeps all response adapters disabled.
-./scripts/preflight_self_hosted_release.sh deploy/self-hosted/.env
-
-# Inspect the declared service topology before starting it.
-docker compose config
-
-# Start the configured local development topology after supplying required environment values.
-docker compose up -d
-
-# Follow service startup and health logs.
-docker compose logs -f
-```
-
-The exact configuration, environment requirements, operational rollout sequence, and topology-specific considerations are maintained in [Deployment Guide](docs/DEPLOYMENT_GUIDE.md) and [Operations Guide](docs/OPERATIONS.md). Treat a clean `docker compose up` as a local integration step, not a production readiness certification.
-
-## Validation Workflows
-
-PhantomNet separates quick, safe regression evidence from Docker-host integration evidence.
-
-| Workflow | Command | Scope and safety boundary |
+| Capability | Proof / Reference | Current Validation Label |
 |---|---|---|
-| Core regression suite | `python3 -m pytest -q -p no:cacheprovider` | Isolated tests using SQLite and mockable boundaries. |
-| Canonical SOC benchmark | `python3 scripts/benchmark_canonical_soc.py` | Temporary SQLite database and simulated response adapter; no external calls or endpoint actions. |
-| Resilience stress benchmark | `python3 scripts/run_resilience_stress.py --events 500` | Synthetic BAS-marked telemetry; verifies idempotency and detection/alert invariants without response execution. |
-| Dashboard quality gate | `cd dashboard_frontend && npm run lint && npm run build` | Static analysis and production bundle validation. |
-| Portal quality gate | `cd phantomnet-website && npm run lint && npm run build` | Static analysis, TypeScript validation, and static-route generation. |
-| Self-hosted release preflight | `./scripts/preflight_self_hosted_release.sh deploy/self-hosted/.env` | Operator-controlled Docker host only; validates protected configuration, disabled response adapters, and Compose rendering without printing secret values. |
-| Docker recovery validation | `./scripts/run_docker_recovery_validation.sh` | Docker-capable host only; runs against an internal-only, ephemeral test topology. |
-| Wazuh governed-response dry-run | `python3 scripts/run_wazuh_governed_response_dry_run.py` | SQLite-only, local Wazuh/endpoint simulation; validates approval, signed receipt, rollback, and HMAC audit evidence without network or endpoint changes. |
-| Containerized Wazuh dry-run | `./scripts/run_docker_wazuh_governed_response_dry_run.sh` | Docker-capable host only; repeats the local simulation in an internal-only, disposable hardened container. |
+| Canonical event pipeline & raw-log parsers (SSH, Windows firewall, Zeek, HTTP) | [unified_pipeline.py](backend_api/traffic_intel/unified_pipeline.py), [EVENT_BUS_SCHEMA.md](docs/EVENT_BUS_SCHEMA.md) | Unit & replay-contract tested (synthetic) |
+| Detection with MITRE-aligned evidence & correlation | [governed-correlation-engineering.md](docs/governed-correlation-engineering.md) | Isolated pytest tested (synthetic) |
+| Nine-agent decision quality, independent QA challenge & consensus | [v06_decision_quality.py](backend_api/runtime/v06_decision_quality.py), [evaluate_v07_independent.py](scripts/evaluate_v07_independent.py) | `14/14` independent synthetic eval |
+| Analyst notes, append-only lifecycle governance & copilot | [V1.2–V1.5 tests](tests/test_v15_orchestration.py) | Isolated pytest tested (synthetic) |
+| Governed response: approval → HMAC-signed audit → simulate/verify → rollback | [PHASE_6_GOVERNED_RESPONSE_READINESS.md](docs/PHASE_6_GOVERNED_RESPONSE_READINESS.md), [dry-run](scripts/run_wazuh_governed_response_dry_run.py) | Fail-closed dry-run validated (adapters disabled) |
+| Wazuh telemetry pilot & governed response bridge | [WAZUH_INTEGRATION_AND_MIGRATION_GUIDE.md](docs/WAZUH_INTEGRATION_AND_MIGRATION_GUIDE.md) | Dry-run / lab manifest documented |
+| AWS Security Group containment adapter | [aws-security-group-containment.md](docs/aws-security-group-containment.md) | LocalStack-oriented test coverage (disabled by default) |
+| Operator UI (React + Vite SOC dashboard) | [dashboard_frontend/](dashboard_frontend/) | ESLint, Vitest & Vite build verified |
+| Public site & operator portal (Next.js) | [phantomnet-website/](phantomnet-website/) | Separate workspace; see [ADR-0002](docs/adr/0002-module-boundaries.md) |
 
-The benchmark scripts run directly from the repository root and do **not** require callers to set `PYTHONPATH`.
+## Safe Use Notice
 
-### Docker Recovery Validation
+BAS simulators, detection replay harnesses, and governed-response workflows must be run **only against systems you own or are explicitly authorized to test**. All live containment adapters (`endpoint_containment`, `aws_security_group_containment`, `wazuh_active_response`, `telemetry_replication`) remain **disabled by default**.
 
-The recovery harness validates broker and PostgreSQL stop/start behavior, checks that dependent probes fail closed during each outage, then records HMAC-verifiable audit evidence after recovery. It uses a timestamped Compose project, an internal-only network, non-production credentials, and disposable volumes.
+## Architecture
 
-Before running it, generate fresh test-only values for `RECOVERY_DB_PASSWORD`, `RECOVERY_AUDIT_HMAC_KEY`, and `RECOVERY_AUDIT_HMAC_KEY_ID`. Follow the full procedure in [Docker Recovery Validation](docs/DOCKER_RECOVERY_VALIDATION.md). **Never** point this runner at production infrastructure or provide production secrets.
+```text
+Endpoint agents / exported logs / Wazuh forwarders / synthetic replay
+                              │
+                              ▼
+         Canonical event schema & HMAC pseudonymization
+                              │
+                              ▼
+       Detection & correlation engine (PostgreSQL-first;
+             optional Redpanda & Neo4j profiles)
+                              │
+               ┌──────────────┴──────────────┐
+               ▼                             ▼
+   Nine-agent investigation,        Asset, evidence &
+   QA challenge & consensus         attack-path context
+               │
+               ▼
+   Governed response workflow (fail-closed)
+   approval → HMAC-signed audit → adapter → verify / rollback
+               │
+               ▼
+     React/Vite SOC dashboard & operator portal
+```
 
-## Documentation
+Deep dives:
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/threat-model.md](docs/threat-model.md)
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
+- [docs/COMPARISON.md](docs/COMPARISON.md)
 
-| Document | Purpose |
-|---|---|
-| [Architecture](docs/ARCHITECTURE.md) | Component boundaries and system design. |
-| [Deployment Guide](docs/DEPLOYMENT_GUIDE.md) | Environment preparation and deployment considerations. |
-| [Operations Guide](docs/OPERATIONS.md) | Monitoring, logs, recovery, and operator practices. |
-| [API Documentation](docs/API_DOCUMENTATION.md) | Service and API reference material. |
-| [Event Bus Schema](docs/EVENT_BUS_SCHEMA.md) | Event-routing and schema conventions. |
-| [Governed Correlation Engineering](docs/governed-correlation-engineering.md) | Versioned deterministic rules, immutable revisions, offline fixtures, MITRE coverage, and bounded analyst-alert suppression. |
-| [Phase 4 Evidence Integration](docs/PHASE_4_EVIDENCE_INTEGRATION.md) | Tenant-scoped asset, endpoint, Wazuh, identity, intelligence, and graph evidence with explicit read-only provenance and canonical correlation projection. |
-| [Phase 5 Analyst Operations](docs/PHASE_5_ANALYST_OPERATIONS.md) | Evidence-aware hunts, dashboard context, alert and case decision traces, explainable review priority, and human-review-only guidance. |
-| [Phase 6 Governed Response Readiness](docs/PHASE_6_GOVERNED_RESPONSE_READINESS.md) | Signed-audit request gating, side-effect-free preflight, adapter verification expectations, rollback readiness, and Wazuh posture. |
-| [Phase 7 Self-Hosted Deployment and Observability](docs/PHASE_7_SELF_HOSTED_DEPLOYMENT_AND_OBSERVABILITY.md) | Internal Compose topology, loopback ingress, readiness, bounded metrics, recovery, backup, and upgrade requirements. |
-| [Credibility and External-Proof Baseline](docs/CREDIBILITY_AND_EXTERNAL_PROOF_BASELINE.md) | Evidence taxonomy, public-claim policy, hardening priorities, and controlled external-lab proof gates. |
-| [Controlled External-Lab Validation](docs/CONTROLLED_EXTERNAL_LAB_VALIDATION.md) | Safe, non-production topology, recovery, BAS, Wazuh, AWS, agent, and benchmark proof protocols. |
-| [Governed Response and Replication](docs/governed-response-and-regional-replication.md) | Response governance and telemetry replication contracts. |
-| [Tenant Isolation and Audit Integrity](docs/tenant-isolation-and-audit-integrity.md) | Isolation checks and tamper-evident audit verification. |
-| [AWS Security Group Containment](docs/aws-security-group-containment.md) | Cloud firewall adapter safety and validation boundary. |
-| [Docker Topology Validation](docs/DOCKER_TOPOLOGY_VALIDATION.md) | Live internal PostgreSQL, Redis, Redpanda, and Neo4j round-trip proof. |
-| [Docker Recovery Validation](docs/DOCKER_RECOVERY_VALIDATION.md) | Isolated broker/database restart test runbook. |
-| [Production-Readiness Validation](docs/PRODUCTION_READINESS_VALIDATION.md) | Executed evidence, corrected findings, and remaining live-validation boundaries. |
-| [SOC and SIEM Comparison](docs/PHANTOMNET_SOC_SIEM_COMPARISON.md) | Evidence-based positioning against Splunk, Wazuh, Sentinel, Elastic, and Security Onion. |
-| [Wazuh Integration and Migration Guide](docs/WAZUH_INTEGRATION_AND_MIGRATION_GUIDE.md) | Phased telemetry-first pairing plan, governed-response boundaries, validation gates, and rollback procedure. |
-| [Wazuh Telemetry Pilot Deployment](docs/WAZUH_TELEMETRY_PILOT_DEPLOYMENT.md) | Phase 1 sidecar and manager-integrated manifests, secret handling, verification, and rollback. |
-| [Wazuh Governed Response Bridge Design](docs/WAZUH_GOVERNED_RESPONSE_BRIDGE.md) | Phase 2 approval, command-binding, verification-receipt, audit, and rollback model. |
-| [Wazuh Governed Response Deployment](docs/WAZUH_GOVERNED_RESPONSE_DEPLOYMENT.md) | Disabled-by-default bridge activation, agent staging, lab acceptance gates, failure injection, and emergency stop procedure. |
-| [Wazuh Governed-Response Operational Dry-Run](docs/WAZUH_GOVERNED_RESPONSE_DRY_RUN.md) | Safe isolated and Docker-host proof of approval, signed execution receipts, governed release, and HMAC audit-chain verification. |
-| [Core-First Platform Roadmap](docs/core-first-platform-roadmap.md) | Current engineering sequence and remaining platform work. |
+## Validation Workflows (Exact Commands)
 
-## Current Engineering Focus
-
-The core detection-to-governed-response path is implemented and continuously regression-tested. The next operational milestones focus on validating the Compose deployment on a Docker-capable host, expanding production-backed endpoint response through an EDR integration, maturing interaction-capture honeypots, and completing an operator security review before any production deployment.
-
-| Priority | Next milestone | Intended outcome |
+| Workflow | Command | What it proves |
 |---|---|---|
-| 1 | Docker-host deployment and recovery validation | Demonstrate restart behavior with real ephemeral Redpanda and PostgreSQL containers. |
-| 2 | EDR integration boundary | Replace stub-only host isolation paths with validated EDR or osquery/Wazuh capability. |
-| 3 | Honeypot interaction capture | Add production-oriented SSH and HTTP interaction evidence collection. |
-| 4 | Operator documentation and security review | Prepare a defensible deployment and incident-operations package. |
+| Core regression suite | `python3 -m pytest -q -p no:cacheprovider` | Isolated unit, contract, API, schema & governance tests |
+| Independent V0.7 synthetic eval | `python3 scripts/evaluate_v07_independent.py` | Decision-quality & evidence-reference integrity (`synthetic_only: true`) |
+| Canonical SOC benchmark | `python3 scripts/benchmark_canonical_soc.py` | SQLite-only ingestion/detection/audit timing (simulated adapter) |
+| Resilience stress runner | `python3 scripts/run_resilience_stress.py --events 500` | Synthetic idempotency & alert invariants without live execution |
+| Wazuh governed dry-run | `python3 scripts/run_wazuh_governed_response_dry_run.py` | Approval, signed receipt, release & HMAC audit verification |
+| Frontend quality gate | `cd dashboard_frontend && npm run lint && npx vitest run --testTimeout=15000 && npm run build` | ESLint, Vitest unit/component suite & production bundle |
+| Docker recovery validation | `./scripts/run_docker_recovery_validation.sh` | Ephemeral broker/PostgreSQL restart & fail-closed checks (Docker host) |
 
-## Contributing
+## Configuration
 
-Contributions should preserve PhantomNet's security invariants. Do not add code that bypasses approval gates, omits audit records, hardcodes secrets, or silently converts an adapter failure into a successful containment result. Every change should include focused tests and must pass the Python, dashboard, and portal quality gates described above.
+See [deploy/community/.env.example](deploy/community/.env.example) for all community-profile variables. Key invariants:
+- `PN_RESPONSE_ADAPTERS=disabled` — all live adapters off by default
+- `PN_APPROVAL_REQUIRED=block,isolate,terminate` — keep enabled
+- `PN_UPDATE_CHECK=off` — no outbound telemetry by default
+- `PHANTOMNET_GRAPH_BACKEND=postgres` — PostgreSQL-first default (`neo4j` optional)
 
-For security-sensitive changes, prioritize the following order:
+## Upgrading, Backups & Restore
 
-1. Security correctness and auditability.
-2. Automated tests and isolation.
-3. Functional correctness and clear failure handling.
-4. Performance and cleanup.
+- **Install:** `./install.sh` (creates `0600` `.env`, never prints DB/HMAC secrets)
+- **Upgrade:** `./update.sh` (pulls pinned images, validates PostgreSQL major version, runs migrations on start, verifies health)
+- **Backup:** `./backup.sh` (timestamped `pg_dump` + encrypted/env key bundle reminder + rotation; pass `--with-data` to archive volumes)
 
-## Project Positioning
+> **Critical backup rule:** A database dump alone cannot decrypt sealed provider or secret values. Always back up the `.env` / key material alongside `pg_dump` in a separate encrypted store.
 
-PhantomNet does not claim to replace every function of a large commercial SIEM, EDR, or SOAR product. Its purpose is narrower and practical: provide a **self-hosted, composable SOC foundation** that teams can inspect, operate, extend, and retain control over.
+## Scope and Honest Claims
+
+- PhantomNet **does not** claim to replace a full commercial SIEM, EDR, or SOAR suite.
+- Performance and evaluation numbers published in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) always disclose the exact hardware, profile, workload, and script.
+- Unvalidated live capabilities are explicitly labeled as such; synthetic evaluation does **not** prove real-world detection accuracy.
+
+## Roadmap
+
+- **P0 — Identity, Governance & Claims Reset:** README v2, governance files, ADRs, changelog format.
+- **P1 — Distribution & Operations Triad:** Community compose, `install.sh`, `update.sh`, `backup.sh`, release workflow with SBOM/SHA256SUMS/provenance.
+- **P2 — Proof & Demo:** Threat model, reproducible benchmarks, honest comparison matrix, demo pack & screenshots.
+- **P3 — Community:** Discussions, Discord, good-first-issue pipeline, Sigma import.
+- **P4 — Depth:** Validated EDR/osquery/Wazuh isolation path, event search, RBAC + 2FA, air-gap bundle.
+- **P5 — Ecosystem:** Sandboxed plugin SDK & reviewed rule packs.
+
+## Contributing & Security Invariants
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md), [SUPPORT.md](SUPPORT.md), and [SECURITY.md](SECURITY.md).
+
+All pull requests must preserve these four invariants:
+1. No code path may bypass human approval gates for high-impact actions.
+2. No adapter failure may be silently converted into a containment success.
+3. No secret may be hardcoded or logged.
+4. Changes to response-governance modules require automated tests in the same PR.
+
+## License
+
+Licensed under the [MIT License](LICENSE) (status quo). License options including AGPL-3.0 mirror symmetry are recorded for maintainer decision in [ADR-0001](docs/adr/0001-license-decision.md).

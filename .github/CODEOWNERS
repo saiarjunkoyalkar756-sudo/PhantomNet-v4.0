@@ -1,0 +1,12 @@
+# Default owner for PhantomNet
+* @saiarjunkoyalkar756-sudo
+
+# Security-critical governance & deployment paths
+/backend_api/runtime/ @saiarjunkoyalkar756-sudo
+/backend_api/traffic_intel/ @saiarjunkoyalkar756-sudo
+/deploy/community/ @saiarjunkoyalkar756-sudo
+/.github/workflows/ @saiarjunkoyalkar756-sudo
+/SECURITY.md @saiarjunkoyalkar756-sudo
+/install.sh @saiarjunkoyalkar756-sudo
+/update.sh @saiarjunkoyalkar756-sudo
+/backup.sh @saiarjunkoyalkar756-sudo
