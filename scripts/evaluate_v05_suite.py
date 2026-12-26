@@ -18,9 +18,15 @@ Strictly synthetic/offline (`is_synthetic=True`, `enforcement_enabled=False`,
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 from uuid import uuid4
 
-from backend_api.runtime.v05_investigation_engine import (
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from backend_api.runtime.v05_investigation_engine import (  # noqa: E402
     build_attack_chain_reconstruction,
     build_evidence_intelligence_graph,
 )
