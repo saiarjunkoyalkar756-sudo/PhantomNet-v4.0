@@ -1,31 +1,29 @@
-# Pull Request Template - PhantomNet
+# Pull Request Template — PhantomNet
 
 ## Summary
-Explain the purpose of this PR. What does it add, fix, or improve?
+Explain what this PR changes and why.
 
 ## Related Issues
-Closes #<issue-number>  
-or  
-References #<issue-number>
+Closes #<issue-number>
 
-## Changes
-- [ ] New feature  
-- [ ] Bug fix  
-- [ ] Refactor  
-- [ ] Documentation  
-- [ ] Security improvement  
-- [ ] Deployment changes  
+## Change Type
+- [ ] Bug fix
+- [ ] Feature
+- [ ] Security / governance improvement
+- [ ] Documentation
+- [ ] Deployment / install scripts
 
-## Testing
-Describe how you tested this PR. Steps for reviewers to verify.
+## Verification
+Commands executed and exact results:
 
-## Screenshots (if applicable)
+```text
+<paste test/lint/build command outputs here>
+```
 
-## Additional Notes
-Anything else reviewers need to know.
-
-## Checklist
-- [ ] Code builds without errors  
-- [ ] Tests pass  
-- [ ] Updated documentation if needed  
-- [ ] No sensitive info committed
+## Security Invariants Checklist (Required — see CONTRIBUTING.md)
+- [ ] No code path bypasses human approval gates for `block`, `isolate`, or `terminate` actions.
+- [ ] No adapter failure is silently converted into a containment success.
+- [ ] No hardcoded or logged secrets (`.env`, API keys, tokens, HMAC keys).
+- [ ] Response-governance / audit changes include automated tests in this PR.
+- [ ] `CHANGELOG.md` updated under `[Unreleased]` for user-visible changes.
+- [ ] `python3 scripts/check_security_invariants.py` passes.

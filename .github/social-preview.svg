@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="PhantomNet social preview">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111d38"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect x="64" y="64" width="1152" height="512" rx="24" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <rect x="96" y="128" width="96" height="6" rx="3" fill="url(#accent)"/>
+  <text x="96" y="218" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="76" font-weight="700">PhantomNet</text>
+  <text x="96" y="286" fill="#38bdf8" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="600">Self-Hosted, Governed Blue Team SOC</text>
+  <text x="96" y="346" fill="#cbd5e1" font-family="Segoe UI, Arial, sans-serif" font-size="24">Evidence-bound detection · Nine-agent QA challenge · Fail-closed response</text>
+  <text x="96" y="384" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="22">HMAC-signed audit chains · PostgreSQL-first community profile</text>
+  <rect x="96" y="446" width="230" height="44" rx="8" fill="#0f172a" stroke="#334155"/>
+  <text x="122" y="475" fill="#22c55e" font-family="Consolas, monospace" font-size="18">./install.sh</text>
+  <rect x="348" y="446" width="320" height="44" rx="8" fill="#0f172a" stroke="#334155"/>
+  <text x="372" y="475" fill="#e2e8f0" font-family="Consolas, monospace" font-size="18">adapters: disabled</text>
+</svg>

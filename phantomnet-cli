@@ -1,27 +1,102 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # phantomnet-cli
-# CLI tool to manage PhantomNet services
+# CLI tool to manage PhantomNet services and emit sanitized diagnostics.
+# Never prints .env secret values.
 
-ACTION=$1
-SERVICE=$2
+set -euo pipefail
 
-if [ -z "$ACTION" ] || [ -z "$SERVICE" ]; then
-    echo "Usage: phantomnet-cli <start|stop|restart|status|enable|disable> <backend|agent>"
+ACTION="${1:-}"
+SERVICE="${2:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${SCRIPT_DIR}/deploy/community/.env"
+COMPOSE_FILE="${SCRIPT_DIR}/deploy/community/docker-compose.yml"
+
+usage() {
+    echo "Usage:"
+    echo "  phantomnet-cli health"
+    echo "  phantomnet-cli doctor"
+    echo "  phantomnet-cli <start|stop|restart|status|enable|disable> <backend|agent>"
+}
+
+if [[ -z "${ACTION}" ]]; then
+    usage
     exit 1
 fi
 
-case "$SERVICE" in
-    backend)
-        SERVICE_NAME="phantomnet-backend.service"
+case "${ACTION}" in
+    health)
+        API_PORT="8001"
+        if [[ -f "${ENV_FILE}" ]]; then
+            PARSED_PORT="$(grep -E '^PHANTOMNET_API_PORT=' "${ENV_FILE}" | cut -d= -f2- | tr -d '[:space:]' || true)"
+            if [[ -n "${PARSED_PORT}" ]]; then
+                API_PORT="${PARSED_PORT}"
+            fi
+        fi
+        if ! command -v curl >/dev/null 2>&1; then
+            echo "ERROR: curl is required for health check." >&2
+            exit 1
+        fi
+        curl -fsS "http://127.0.0.1:${API_PORT}/health"
+        echo ""
+        exit 0
         ;;
-    agent)
-        SERVICE_NAME="phantomnet-agent.service"
+    doctor)
+        echo "=== PhantomNet Doctor (sanitized diagnostics) ==="
+        echo "Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "OS: $(uname -srm 2>/dev/null || echo unknown)"
+        echo "Repo dir: ${SCRIPT_DIR}"
+        if command -v python3 >/dev/null 2>&1; then
+            echo "Python: $(python3 --version 2>&1)"
+        elif command -v python >/dev/null 2>&1; then
+            echo "Python: $(python --version 2>&1)"
+        else
+            echo "Python: MISSING"
+        fi
+        if command -v docker >/dev/null 2>&1; then
+            echo "Docker: $(docker --version 2>&1)"
+            echo "Compose: $(docker compose version 2>&1 || echo MISSING)"
+        else
+            echo "Docker: not installed"
+        fi
+        echo "Community compose: $( [[ -f "${COMPOSE_FILE}" ]] && echo present || echo missing )"
+        if [[ -f "${ENV_FILE}" ]]; then
+            echo "Community .env: present (values intentionally redacted)"
+            for key in PN_VERSION PN_RESPONSE_ADAPTERS PN_APPROVAL_REQUIRED PN_UPDATE_CHECK PHANTOMNET_GRAPH_BACKEND; do
+                val="$(grep -E "^${key}=" "${ENV_FILE}" | cut -d= -f2- || echo unset)"
+                echo "  ${key}=${val}"
+            done
+        else
+            echo "Community .env: absent (run ./install.sh to generate)"
+        fi
+        if command -v git >/dev/null 2>&1 && git -C "${SCRIPT_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo "Git branch: $(git -C "${SCRIPT_DIR}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+            echo "Git HEAD: $(git -C "${SCRIPT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        fi
+        exit 0
+        ;;
+    start|stop|restart|status|enable|disable)
+        if [[ -z "${SERVICE}" ]]; then
+            usage
+            exit 1
+        fi
+        case "${SERVICE}" in
+            backend) SERVICE_NAME="phantomnet-backend.service" ;;
+            agent) SERVICE_NAME="phantomnet-agent.service" ;;
+            *)
+                echo "Invalid service: ${SERVICE}. Must be 'backend' or 'agent'." >&2
+                exit 1
+                ;;
+        esac
+        echo "Executing: sudo systemctl ${ACTION} ${SERVICE_NAME}"
+        sudo systemctl "${ACTION}" "${SERVICE_NAME}"
+        ;;
+    --help|-h|help)
+        usage
+        exit 0
         ;;
     *)
-        echo "Invalid service: $SERVICE. Must be 'backend' or 'agent'."
+        echo "Invalid action: ${ACTION}" >&2
+        usage
         exit 1
         ;;
 esac
-
-echo "Executing: sudo systemctl $ACTION $SERVICE_NAME"
-sudo systemctl "$ACTION" "$SERVICE_NAME"

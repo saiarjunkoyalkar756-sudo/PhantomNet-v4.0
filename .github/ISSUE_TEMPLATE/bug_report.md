@@ -1,44 +1,36 @@
 ---
-name: 🐞 Bug Report
+name: Bug Report
 about: Report a bug or unexpected behavior in PhantomNet
 title: "[BUG] <Short description>"
 labels: bug
 assignees: ""
 ---
 
-## 🐞 Bug Description
+## Bug Description
 A clear and concise description of the issue.
 
-## 📌 Steps To Reproduce
+## Steps To Reproduce
 1. Go to '...'
 2. Run command '...'
-3. Click on '...'
-4. See error '...'
+3. See error '...'
 
-## 🔍 Expected Behavior
+## Expected Behavior
 What should have happened?
 
-## 🖼 Screenshots / Logs
-If applicable, add screenshots or logs to help explain the problem.
+## Sanitized Diagnostics (`./phantomnet-cli doctor`)
+Paste sanitized output below (**never** paste `.env` values, tokens, API keys, or private logs):
 
-## 🧪 Environment
-- OS: (Android Termux / Linux / Windows / Mac)
-- Python version:
-- Node version:
-- PhantomNet version:
-- Docker / Non-Docker:
+```text
+<paste ./phantomnet-cli doctor output here>
+```
 
-## 📦 Affected Modules
-(Check all that apply)
-
-- [ ] Backend API
-- [ ] Analyzer / Neural Threat Brain
-- [ ] API Gateway
-- [ ] Collector
-- [ ] Blockchain Layer
+## Affected Area
+- [ ] Backend API / Gateway
+- [ ] Traffic Intelligence / Unified Pipeline
+- [ ] Multi-Agent Runtime / Governance
 - [ ] Dashboard Frontend
-- [ ] Microservices
-- [ ] Deployment / Docker
+- [ ] Community Compose / Install Scripts
+- [ ] Docs / Templates
 
-## 📁 Additional Context
+## Additional Context
 Add any additional context that may help.

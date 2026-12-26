@@ -1,0 +1,38 @@
+name: Security & Blueprint Invariants
+
+on:
+  push:
+    branches: [main, feat/platform-v0.2-polish]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Blueprint & security invariant checks
+        run: python3 scripts/check_security_invariants.py
+
+      - name: Verify shell script syntax & dry-runs
+        run: |
+          bash -n install.sh update.sh backup.sh phantomnet-cli
+          ./install.sh --dry-run
+          ./update.sh --dry-run
+          ./backup.sh --dry-run
+          ./phantomnet-cli doctor
+
+      - name: Validate community Compose config renders
+        run: |
+          cp deploy/community/.env.example deploy/community/.env
+          docker compose -f deploy/community/docker-compose.yml --env-file deploy/community/.env config -q
+          rm -f deploy/community/.env
