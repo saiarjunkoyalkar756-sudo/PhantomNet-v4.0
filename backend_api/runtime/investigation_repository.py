@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Dedicated relational persistence repository for V0.6–V1.5 investigations.
 
 Replaces single-table `GraphNodeRow` JSON overloading with 4 normalized,

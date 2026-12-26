@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # PhantomNet Community Profile Updater
 # Blueprint Section 7.5:
 #   - Pre-flight check preventing incompatible PostgreSQL major-version upgrades.

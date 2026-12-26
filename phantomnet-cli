@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # phantomnet-cli
 # CLI tool to manage PhantomNet services and emit sanitized diagnostics.
 # Never prints .env secret values.

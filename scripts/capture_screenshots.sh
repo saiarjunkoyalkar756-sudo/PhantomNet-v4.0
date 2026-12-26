@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Prepare PhantomNet demo-mode synthetic run for screenshot capture.
 # Owner opens the printed URLs and saves the 9 PNGs under docs/screenshots/.
 

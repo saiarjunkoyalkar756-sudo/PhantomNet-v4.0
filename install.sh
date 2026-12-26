@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # PhantomNet Community Profile Installer
 # Contract (Blueprint Section 7.2 & Appendix C.3):
 #   1. Refuse root by default (--allow-root only for isolated CI runners).

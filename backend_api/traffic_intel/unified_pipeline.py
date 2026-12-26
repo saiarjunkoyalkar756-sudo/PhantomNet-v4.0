@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """PhantomNet V2.1 — Unified Offline Security Data & Detection Pipeline.
 
 Converts sanitized, offline raw log lines from four canonical source formats

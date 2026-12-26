@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Local release preflight validator for PhantomNet.
 # Validates (no push, no tag, no registry write):
 #   1. Tag argument matches vMAJOR.MINOR.PATCH

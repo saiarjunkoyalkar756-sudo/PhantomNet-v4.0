@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # PhantomNet Community Profile Backup Script
 # Blueprint Section 7.5:
 #   - Timestamped pg_dump with rotation (KEEP_COUNT, default 7).

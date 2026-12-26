@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Verify PhantomNet public-repo security and Blueprint invariants.
 
 Checks (Blueprint §9.3, §10.1, Appendix C):

@@ -101,4 +101,4 @@ See [docs/README.md](docs/README.md) for the complete 6-section documentation hu
 - [docs/threat-model.md](docs/threat-model.md) — 5-band STRIDE pass, adversaries, mitigation-to-test map
 - [docs/SECURITY_INCIDENT_KIT.md](docs/SECURITY_INCIDENT_KIT.md) — advisory template & emergency playbooks
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [GOVERNANCE.md](GOVERNANCE.md) · [SUPPORT.md](SUPPORT.md) · [CHANGELOG.md](CHANGELOG.md)
-- License: [MIT](LICENSE) (pending owner decision in [docs/LICENSE_DECISION.md](docs/LICENSE_DECISION.md))
+- License: [MIT](LICENSE) (accepted in [ADR-0001](docs/adr/0001-license-decision.md))

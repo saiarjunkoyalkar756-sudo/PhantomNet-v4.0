@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Tenant-scoped API routes for synthetic Traffic Intelligence (Phase C).
 
 Every endpoint enforces authentication, RBAC, strict tenant isolation, and
