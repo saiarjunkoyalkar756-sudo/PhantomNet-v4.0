@@ -5,8 +5,8 @@ Thank you for contributing to PhantomNet. Every change must preserve our defensi
 ## 15-Minute Local Setup
 
 ```bash
-git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
-cd Phantomnet
+git clone https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git
+cd PhantomNet-v4.0
 
 # Backend isolated environment
 python3 -m venv .venv

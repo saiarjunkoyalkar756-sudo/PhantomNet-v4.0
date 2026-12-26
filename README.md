@@ -4,10 +4,10 @@
 >
 > Self-hosted, open-source, composable SOC platform with canonical event ingestion, MITRE-aligned detection, correlation, case management, and human-approved, HMAC-signed, fail-closed response.
 
-[![CI](https://img.shields.io/badge/CI-workflows%20configured-blue)](.github/workflows/security-invariants.yml)
-[![Release](https://img.shields.io/badge/release-v0.1.0--draft-lightgrey)](RELEASE_NOTES_v0.1.0.md)
+[![CI](https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/security-invariants.yml/badge.svg)](https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/actions/workflows/security-invariants.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/releases/tag/v0.1.0)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Docker Pulls](https://img.shields.io/badge/docker%20pulls-pending%20first%20release-lightgrey)](.github/workflows/release.yml)
+[![Docker Pulls](https://img.shields.io/badge/docker%20pulls-ghcr.io-blue)](https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/pkgs/container/phantomnet-backend)
 [![Security Policy](https://img.shields.io/badge/security-disclosure%20policy-informational)](SECURITY.md)
 
 > **Honest scope:** All evaluations currently committed in this repository are **offline, synthetic, or Docker-lab dry-run** validations ([BENCHMARKS.md](docs/BENCHMARKS.md)). All four live containment adapters remain **disabled by default**.
@@ -27,8 +27,8 @@
 ## Quick Start in 60 Seconds (Community Profile)
 
 ```bash
-git clone https://github.com/saiarjunkoyalkar756-sudo/Phantomnet.git
-cd Phantomnet
+git clone https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0.git
+cd PhantomNet-v4.0
 
 # Generates fresh random secrets into deploy/community/.env (mode 0600),
 # keeps all response adapters disabled, starts PostgreSQL-first stack, waits for /health.
