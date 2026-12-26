@@ -7,21 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-26
+
 ### Added
-- **P0 Governance & Identity Reset (Blueprint §8, Appendix A):**
-  - Rewrote `README.md` v2 with mirror positioning table, proof-linked capabilities, honest validation labels, and exact commands.
-  - Upgraded `CONTRIBUTING.md` (contribution ladder + 4 CI-reviewable security invariants), `SECURITY.md` (private advisory reporting, acknowledgement/fix targets), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), and `SUPPORT.md`.
-  - Added `GOVERNANCE.md`, `.github/CODEOWNERS`, `docs/adr/0001-license-decision.md`, `docs/adr/0002-module-boundaries.md`, and `docs/SECURITY_INCIDENT_KIT.md`.
-- **P1 Distribution & Operations Triad (Blueprint §7, Appendix C):**
-  - Added `install.sh` (non-root check, Docker/Compose v2 detection, `openssl` secret generation, `0600` `.env`, one-time claim token output only, readiness wait).
-  - Added `update.sh` (pinned image pull, PostgreSQL major-version pre-flight, restart-is-upgrade check, health probe).
-  - Added `backup.sh` (timestamped `pg_dump` with rotation, explicit key-bundle restore warning, optional `--with-data`).
-  - Added `.github/workflows/release.yml` sketch (multi-arch GHCR build, CycloneDX SBOM, `SHA256SUMS`, build provenance attestation, anonymous pull check, fresh-install smoke test).
-  - Annotated `deploy/community/.env.example` with governance and privacy invariants (`PN_RESPONSE_ADAPTERS=disabled`, `PN_APPROVAL_REQUIRED=block,isolate,terminate`, `PN_UPDATE_CHECK=off`).
-- **P2 Proof, Threat Model & Comparison (Blueprint §9.2, §10.2–10.3):**
-  - Added `docs/threat-model.md` (5-band STRIDE pass, asset inventory, adversary classes, mitigation-to-test map).
-  - Added `docs/BENCHMARKS.md` (reproducible benchmark catalog with hardware/workload disclosure and harness links).
-  - Added `docs/COMPARISON.md` (capability matrix vs. Wazuh, Elastic Security, and Security Onion plus ARTEX mirror map).
+- **P0 Governance & Identity Reset (`a194c3d`, `6ca6550`, `4f51474`, `d29bd2d`):**
+  - Rewrote `README.md` v3 with mirror positioning, 60-second quick start, 9 screenshot slots, and evidence-based comparison table.
+  - Upgraded `CONTRIBUTING.md` (15-minute setup + 4 review-law security invariants), `SECURITY.md` (private reporting & SLA targets), `CODE_OF_CONDUCT.md` (escalation path), and `SUPPORT.md`.
+  - Added `GOVERNANCE.md`, `ROADMAP.md`, `.github/CODEOWNERS`, `docs/adr/0001-license-decision.md` (Accepted: MIT), `docs/adr/0002-module-boundaries.md`, `docs/SECURITY_INCIDENT_KIT.md`, `docs/ISSUE_SEEDS.md`, and `docs/REPO_GO_LIVE_CHECKLIST.md`.
+- **P1 Distribution & Operations Triad (`a194c3d`, `6ca6550`, `15cd1df`, `4f51474`):**
+  - Added `install.sh`, `update.sh`, `backup.sh`, `phantomnet-cli` (`health` + redacted `doctor`), `scripts/check_security_invariants.py`, `scripts/release_preflight.sh`, and `RELEASE_NOTES_v0.1.0.md`.
+  - Added `.github/workflows/release.yml`, `.github/workflows/security-invariants.yml`, `.github/workflows/ci-hardening.yml`, `.github/workflows/verify-install.yml`, and `.github/workflows/verify-release.yml`.
+- **P2 Proof, Threat Model & Comparison (`a194c3d`, `4f51474`):**
+  - Added `docs/threat-model.md`, `docs/BENCHMARKS.md`, `docs/BENCHMARK_RUNBOOK.md`, `docs/COMPARISON.md`, `scripts/capture_screenshots.sh`, and `scripts/record_demo.md`.
+- **V2.4 Relational Investigation Repository & Overflow Guards (`7e7e911`):**
+  - Added `backend_api/runtime/investigation_repository.py`, `analyst_workflow.py`, `decision_consensus.py`, and regression tests.
+  - Fixed `_normalize_zeek_ts` / `_safe_int` overflow/inf handling, added `422` `ValueError` guard on replay endpoint, and fixed legacy+new pagination dedupe.
 - **V2.3 Core Product Integration (`9609f65`):**
   - Wired `unified_pipeline.py` raw-log replay (`lines_by_source`) into existing `POST /api/platform/traffic-intelligence/replay`.
   - Added `OrchestrationMemoryPanel.jsx` inside `UnifiedInvestigationHub.jsx`.
