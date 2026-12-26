@@ -99,11 +99,25 @@ def main() -> int:
             failures.append("COMPOSE missing no-new-privileges:true")
         if "pg_isready" not in compose_text:
             failures.append("COMPOSE missing postgres pg_isready healthcheck")
-        # Every published port mapping must bind to 127.0.0.1
-        for m in re.finditer(r'^\s*-\s*["\']?([^"\'\s]+:\d+(?::\d+)?)["\']?\s*$', compose_text, re.MULTILINE):
-            mapping = m.group(1)
-            if ":" in mapping and not mapping.startswith("127.0.0.1:"):
-                failures.append(f"COMPOSE non-loopback port mapping detected: {mapping}")
+        # Every published port mapping under a `ports:` block must bind to 127.0.0.1
+        in_ports_block = False
+        ports_indent = 0
+        for line in compose_text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if stripped == "ports:":
+                in_ports_block = True
+                ports_indent = indent
+                continue
+            if in_ports_block:
+                if indent <= ports_indent:
+                    in_ports_block = False
+                elif stripped.startswith("-"):
+                    mapping = stripped.lstrip("-").strip().strip("\"'")
+                    if ":" in mapping and not mapping.startswith("127.0.0.1:"):
+                        failures.append(f"COMPOSE non-loopback port mapping detected: {mapping}")
 
     # 4. Community .env.example invariants
     env_example = ROOT / "deploy/community/.env.example"
