@@ -163,7 +163,10 @@ def analyze_dns_metadata(events: list[NormalizedTrafficEvent]) -> dict[str, Any]
     """Analyze synthetic DNS query/response metadata (never claims confirmed tunnelling)."""
     dns_events = [
         e for e in events
-        if e.protocol_label.upper() == "DNS" or "dns_query" in e.metadata or "query_name" in e.metadata
+        if e.protocol_label.upper() == "DNS"
+        or "dns_query" in e.metadata
+        or "query_name" in e.metadata
+        or "query" in e.metadata
     ]
     qtypes: Counter[str] = Counter()
     rcodes: Counter[str] = Counter()
@@ -172,7 +175,7 @@ def analyze_dns_metadata(events: list[NormalizedTrafficEvent]) -> dict[str, Any]
     evidence_refs: list[str] = []
 
     for e in dns_events:
-        qname = str(e.metadata.get("query_name") or e.metadata.get("dns_query") or "").strip()
+        qname = str(e.metadata.get("query_name") or e.metadata.get("dns_query") or e.metadata.get("query") or "").strip()
         qtype = str(e.metadata.get("query_type") or "UNKNOWN").upper()
         rcode = str(e.metadata.get("rcode") or "UNKNOWN").upper()
         qtypes[qtype] += 1
@@ -214,10 +217,12 @@ def analyze_protocol_metadata(events: list[NormalizedTrafficEvent]) -> dict[str,
 
     for e in events:
         m = e.metadata or {}
-        if m.get("http_method"):
-            http_methods[str(m["http_method"]).upper()] += 1
-        if m.get("http_status") is not None:
-            http_statuses[str(m["http_status"])] += 1
+        http_method = m.get("http_method") or m.get("method")
+        if http_method:
+            http_methods[str(http_method).upper()] += 1
+        http_status = m.get("http_status") if m.get("http_status") is not None else m.get("status")
+        if http_status is not None:
+            http_statuses[str(http_status)] += 1
         if m.get("tls_version"):
             tls_versions[str(m["tls_version"])] += 1
         if m.get("tls_handshake_outcome"):

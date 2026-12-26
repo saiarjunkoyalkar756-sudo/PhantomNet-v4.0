@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 import argparse
-import fcntl
 import json
 import logging
 import os
@@ -339,9 +338,30 @@ class SpoolForwarder:
 
 def _locked_execution(lock_path: Path, callback) -> int:
     lock_path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-    with lock_path.open("a+", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        return callback()
+    if os.name == "nt":
+        import msvcrt
+
+        with lock_path.open("a+b") as lock:
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                return callback()
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        with lock_path.open("a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                return callback()
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def main(argv: list[str] | None = None) -> int:

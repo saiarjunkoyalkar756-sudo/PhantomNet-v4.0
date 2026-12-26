@@ -5,10 +5,53 @@ import {
   fetchNetworkAgentsApi,
   fetchNetworkAnalyticsApi,
   replayOfflineLogsApi,
+  replayUnifiedRawLogsApi,
   runNetworkAnalysisApi,
 } from '@/services/platform.service';
 
 const unwrap = (res) => res?.data?.data ?? res?.data ?? res ?? {};
+
+const RAW_SOURCE_OPTIONS = [
+  {
+    id: 'ssh',
+    label: 'SSH Auth Log (ssh)',
+    placeholder:
+      'Dec 25 12:00:01 host sshd[101]: Failed password for invalid user admin from 203.0.113.10 port 51234 ssh2',
+  },
+  {
+    id: 'pfirewall',
+    label: 'Windows Firewall (pfirewall)',
+    placeholder:
+      '2026-12-25 12:00:02 DROP TCP 203.0.113.10 10.0.0.5 51234 22 0 - 0 0 0 - - - RECEIVE',
+  },
+  {
+    id: 'zeek',
+    label: 'Zeek conn/dns (zeek)',
+    placeholder:
+      '{"ts":"2026-12-25T12:00:03Z","id.orig_h":"203.0.113.10","id.resp_h":"10.0.0.53","id.resp_p":53,"proto":"udp","query":"beacon.invalid"}',
+  },
+  {
+    id: 'web',
+    label: 'Web Access Log (web)',
+    placeholder:
+      '203.0.113.10 - - [25/Dec/2026:12:00:04 +0000] "GET /admin/.env HTTP/1.1" 404 128 "-" "curl/8.0"',
+  },
+];
+
+const buildLinesBySourcePayload = (linesMap) => {
+  const payload = {};
+  for (const { id } of RAW_SOURCE_OPTIONS) {
+    const raw = linesMap[id] || '';
+    const lines = raw
+      .split(/\r?\n/)
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim().length > 0);
+    if (lines.length > 0) {
+      payload[id] = lines;
+    }
+  }
+  return payload;
+};
 
 const NetworkIntelligencePanel = () => {
   const [agentsInfo, setAgentsInfo] = useState(null);
@@ -19,8 +62,16 @@ const NetworkIntelligencePanel = () => {
   const [error, setError] = useState('');
   const [lastRun, setLastRun] = useState(null);
   const [showReplay, setShowReplay] = useState(false);
+  const [replayMode, setReplayMode] = useState('json');
   const [replayFormat, setReplayFormat] = useState('auto');
   const [replayText, setReplayText] = useState('');
+  const [rawSource, setRawSource] = useState('ssh');
+  const [rawLinesBySource, setRawLinesBySource] = useState({
+    ssh: '',
+    pfirewall: '',
+    zeek: '',
+    web: '',
+  });
   const [replayStatus, setReplayStatus] = useState(null);
   const [replaying, setReplaying] = useState(false);
 
@@ -64,13 +115,27 @@ const NetworkIntelligencePanel = () => {
     setError('');
     setReplayStatus(null);
     try {
-      const parsed = JSON.parse(replayText);
-      const records = Array.isArray(parsed) ? parsed : [parsed];
-      const res = await replayOfflineLogsApi(records, replayFormat);
-      const data = unwrap(res);
-      setReplayStatus(data);
-      setReplayText('');
-      await load();
+      if (replayMode === 'raw') {
+        const linesBySource = buildLinesBySourcePayload(rawLinesBySource);
+        if (Object.keys(linesBySource).length === 0) {
+          setError('Paste at least one raw log line for ssh, pfirewall, zeek, or web.');
+          setReplaying(false);
+          return;
+        }
+        const res = await replayUnifiedRawLogsApi(linesBySource);
+        const data = unwrap(res);
+        setReplayStatus(data);
+        setRawLinesBySource({ ssh: '', pfirewall: '', zeek: '', web: '' });
+        await load();
+      } else {
+        const parsed = JSON.parse(replayText);
+        const records = Array.isArray(parsed) ? parsed : [parsed];
+        const res = await replayOfflineLogsApi(records, replayFormat);
+        const data = unwrap(res);
+        setReplayStatus(data);
+        setReplayText('');
+        await load();
+      }
     } catch (err) {
       setError(
         err instanceof SyntaxError
@@ -81,6 +146,17 @@ const NetworkIntelligencePanel = () => {
       setReplaying(false);
     }
   };
+
+  const rawPayloadPreview = buildLinesBySourcePayload(rawLinesBySource);
+  const rawSourceEntries = Object.entries(rawPayloadPreview);
+  const totalRawLines = rawSourceEntries.reduce((sum, [, lines]) => sum + lines.length, 0);
+  const activeRawMeta = RAW_SOURCE_OPTIONS.find((opt) => opt.id === rawSource) || RAW_SOURCE_OPTIONS[0];
+  const isUnifiedReplayStatus = Boolean(
+    replayStatus &&
+      (replayStatus.mode === 'offline_unified_raw_replay' ||
+        replayStatus.deduplicated_count !== undefined ||
+        replayStatus.source_counts !== undefined)
+  );
 
   const dq = analytics?.data_quality;
   const ta = analytics?.traffic_analytics;
@@ -149,35 +225,124 @@ const NetworkIntelligencePanel = () => {
       {showReplay && (
         <div className="space-y-2.5 rounded-lg border border-[var(--soc-line)] bg-[var(--soc-canvas)] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[var(--soc-text)]">
-              Offline Log Replay (Read-Only · Secrets Scrubbed · Max 200 Records)
-            </p>
-            <select
-              value={replayFormat}
-              onChange={(e) => setReplayFormat(e.target.value)}
-              aria-label="Offline replay log format"
-              className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-2 py-1 text-xs text-[var(--soc-text)]"
-            >
-              <option value="auto">Auto-detect format</option>
-              <option value="suricata">Suricata EVE JSON</option>
-              <option value="zeek">Zeek conn/dns JSON</option>
-              <option value="nginx">nginx JSON</option>
-              <option value="firewall">Firewall JSON</option>
-              <option value="generic">Generic flow JSON</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium text-[var(--soc-text)]">
+                Offline Log Replay (Read-Only · Secrets Scrubbed ·{' '}
+                {replayMode === 'raw' ? 'Max 500 Raw Lines' : 'Max 200 Records'})
+              </p>
+              <div
+                role="group"
+                aria-label="Offline replay mode"
+                className="inline-flex rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={replayMode === 'json'}
+                  onClick={() => {
+                    setReplayMode('json');
+                    setError('');
+                  }}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    replayMode === 'json'
+                      ? 'bg-[var(--pn-active-bg)] text-[var(--pn-active-text)]'
+                      : 'text-[var(--soc-muted)] hover:text-[var(--soc-text)]'
+                  }`}
+                >
+                  JSON Records
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={replayMode === 'raw'}
+                  onClick={() => {
+                    setReplayMode('raw');
+                    setError('');
+                  }}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    replayMode === 'raw'
+                      ? 'bg-[var(--pn-active-bg)] text-[var(--pn-active-text)]'
+                      : 'text-[var(--soc-muted)] hover:text-[var(--soc-text)]'
+                  }`}
+                >
+                  Raw Multi-Source Logs
+                </button>
+              </div>
+            </div>
+
+            {replayMode === 'json' ? (
+              <select
+                value={replayFormat}
+                onChange={(e) => setReplayFormat(e.target.value)}
+                aria-label="Offline replay log format"
+                className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-2 py-1 text-xs text-[var(--soc-text)]"
+              >
+                <option value="auto">Auto-detect format</option>
+                <option value="suricata">Suricata EVE JSON</option>
+                <option value="zeek">Zeek conn/dns JSON</option>
+                <option value="nginx">nginx JSON</option>
+                <option value="firewall">Firewall JSON</option>
+                <option value="generic">Generic flow JSON</option>
+              </select>
+            ) : (
+              <select
+                value={rawSource}
+                onChange={(e) => setRawSource(e.target.value)}
+                aria-label="Raw log source"
+                className="rounded-lg border border-[var(--soc-line)] bg-[var(--soc-panel)] px-2 py-1 text-xs text-[var(--soc-text)]"
+              >
+                {RAW_SOURCE_OPTIONS.map((opt) => {
+                  const count = rawPayloadPreview[opt.id]?.length ?? 0;
+                  return (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                      {count > 0 ? ` (${count})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
           </div>
-          <textarea
-            value={replayText}
-            onChange={(e) => setReplayText(e.target.value)}
-            rows={4}
-            placeholder='[{"timestamp":"2026-12-25T05:00:00Z","event_type":"dns","src_ip":"10.0.0.5","dest_ip":"10.0.0.53","proto":"UDP","app_proto":"dns","dns":{"rrname":"example.invalid","rrtype":"A","rcode":"NOERROR"}}]'
-            aria-label="Exported JSON log records"
-            className="pn-input soc-mono w-full text-xs"
-          />
+
+          {replayMode === 'json' ? (
+            <textarea
+              value={replayText}
+              onChange={(e) => setReplayText(e.target.value)}
+              rows={4}
+              placeholder='[{"timestamp":"2026-12-25T05:00:00Z","event_type":"dns","src_ip":"10.0.0.5","dest_ip":"10.0.0.53","proto":"UDP","app_proto":"dns","dns":{"rrname":"example.invalid","rrtype":"A","rcode":"NOERROR"}}]'
+              aria-label="Exported JSON log records"
+              className="pn-input soc-mono w-full text-xs"
+            />
+          ) : (
+            <div className="space-y-1.5">
+              <textarea
+                value={rawLinesBySource[rawSource] || ''}
+                onChange={(e) =>
+                  setRawLinesBySource((prev) => ({
+                    ...prev,
+                    [rawSource]: e.target.value,
+                  }))
+                }
+                rows={4}
+                placeholder={activeRawMeta.placeholder}
+                aria-label="Raw multi-source log lines"
+                className="pn-input soc-mono w-full text-xs"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--soc-faint)]">
+                <span>
+                  Paste newline-delimited raw lines per source (`ssh`, `pfirewall`, `zeek`, `web`). Switching sources preserves staged lines.
+                </span>
+                {totalRawLines > 0 && (
+                  <span className="soc-mono text-[var(--soc-teal)]">
+                    staged: {rawSourceEntries.map(([src, lines]) => `${src}:${lines.length}`).join(' · ')} ({totalRawLines}/500)
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={replaying || !replayText.trim()}
+              disabled={replaying || (replayMode === 'json' ? !replayText.trim() : totalRawLines === 0)}
               onClick={handleReplay}
               className="pn-btn-primary h-8 px-3 text-xs"
             >
@@ -196,12 +361,42 @@ const NetworkIntelligencePanel = () => {
       )}
 
       {replayStatus && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-3.5 py-2 text-xs text-[var(--soc-text)]">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--pn-active-border)] bg-[var(--pn-active-bg)] px-3.5 py-2 text-xs text-[var(--soc-text)]"
+        >
           <CheckCircle2 size={14} className="text-[var(--soc-teal)]" />
-          <span>
-            Offline replay imported: <strong>{replayStatus.accepted_count ?? 0}</strong> accepted,{' '}
-            <strong>{replayStatus.rejected_count ?? 0}</strong> rejected · enforcement=false
-          </span>
+          {isUnifiedReplayStatus ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                Raw multi-source replay imported: <strong>{replayStatus.accepted_count ?? 0}</strong> accepted,{' '}
+                <strong>{replayStatus.deduplicated_count ?? 0}</strong> deduplicated,{' '}
+                <strong>{replayStatus.skipped_count ?? replayStatus.rejected_count ?? 0}</strong> skipped
+              </span>
+              {replayStatus.source_counts && Object.keys(replayStatus.source_counts).length > 0 && (
+                <span className="soc-mono text-[11px] text-[var(--soc-muted)]">
+                  · source_counts:{' '}
+                  {Object.entries(replayStatus.source_counts)
+                    .map(([src, count]) => `${src}=${count}`)
+                    .join(', ')}
+                </span>
+              )}
+              {replayStatus.password_spraying_pseudonymization && (
+                <span className="soc-mono text-[11px] text-[var(--soc-muted)]">
+                  · pseudonymization={replayStatus.password_spraying_pseudonymization}
+                </span>
+              )}
+              <span className="soc-mono text-[11px] text-[var(--soc-teal)]">
+                · enforcement_enabled={String(Boolean(replayStatus.enforcement_enabled))}
+              </span>
+            </div>
+          ) : (
+            <span>
+              Offline replay imported: <strong>{replayStatus.accepted_count ?? 0}</strong> accepted,{' '}
+              <strong>{replayStatus.rejected_count ?? 0}</strong> rejected · enforcement=false
+            </span>
+          )}
         </div>
       )}
 

@@ -66,26 +66,43 @@ def _stable_id(prefix: str, key: str) -> str:
     return f"{prefix}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}"
 
 
+_SSH_FAILURE_ACTIONS = frozenset({"DENY", "DROP", "REJECT", "BLOCK"})
+
+
+def _safe_dest_port(meta: dict[str, Any]) -> int:
+    raw = meta.get("dest_port") or meta.get("dst_port") or meta.get("id.resp_p") or 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _is_ssh_failure(ev: NormalizedTrafficEvent) -> bool:
     meta = ev.metadata or {}
     outcome = str(meta.get("outcome", "")).lower()
-    action = str(meta.get("firewall_action") or meta.get("action") or "").upper()
-    dst_port = int(meta.get("dest_port") or meta.get("dst_port") or 0)
-    return outcome == "ssh_auth_failed" or (action == "DENY" and dst_port == 22)
+    fw_action = str(meta.get("firewall_action") or "").upper()
+    action = str(meta.get("action") or "").upper()
+    dst_port = _safe_dest_port(meta)
+    return outcome == "ssh_auth_failed" or (
+        dst_port == 22 and (fw_action in _SSH_FAILURE_ACTIONS or action in _SSH_FAILURE_ACTIONS)
+    )
 
 
 def _is_ssh_success(ev: NormalizedTrafficEvent) -> bool:
     meta = ev.metadata or {}
     outcome = str(meta.get("outcome", "")).lower()
-    action = str(meta.get("firewall_action") or meta.get("action") or "").upper()
-    dst_port = int(meta.get("dest_port") or meta.get("dst_port") or 0)
-    return outcome == "ssh_auth_accepted" or (action == "ALLOW" and dst_port == 22)
+    fw_action = str(meta.get("firewall_action") or "").upper()
+    action = str(meta.get("action") or "").upper()
+    dst_port = _safe_dest_port(meta)
+    return outcome == "ssh_auth_accepted" or (
+        dst_port == 22 and (fw_action == "ALLOW" or action == "ALLOW")
+    )
 
 
 def _is_zeek_ssh(ev: NormalizedTrafficEvent) -> bool:
     meta = ev.metadata or {}
     service = str(meta.get("service", "")).lower()
-    dst_port = int(meta.get("dest_port") or meta.get("dst_port") or meta.get("id.resp_p") or 0)
+    dst_port = _safe_dest_port(meta)
     return "zeek" in ev.provenance.lower() and (service == "ssh" or ev.protocol_label == "SSH" or dst_port == 22)
 
 

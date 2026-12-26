@@ -158,6 +158,8 @@ export const runNetworkAnalysisApi = (depth = 'C') =>
   api.post('/platform/traffic-intelligence/network/analyze', null, { params: { depth } });
 export const replayOfflineLogsApi = (records, sourceFormat = 'auto') =>
   api.post('/platform/traffic-intelligence/replay', { records, source_format: sourceFormat });
+export const replayUnifiedRawLogsApi = (linesBySource) =>
+  api.post('/platform/traffic-intelligence/replay', { lines_by_source: linesBySource });
 
 // Phase D: Unified Evidence Explorer
 export const fetchEvidenceOverviewApi = () => api.get('/platform/evidence/overview');

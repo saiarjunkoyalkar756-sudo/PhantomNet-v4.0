@@ -3,8 +3,14 @@ import asyncio
 import logging
 from typing import Dict, Any
 
-import docker
-from docker.errors import DockerException
+try:
+    import docker
+    from docker.errors import DockerException
+except ImportError:
+    docker = None  # type: ignore[assignment]
+
+    class DockerException(Exception):
+        """Fallback exception when the optional docker SDK is not installed."""
 
 from collectors.base import Collector
 from schemas.events import LogEvent
@@ -22,6 +28,10 @@ class ContainerCollector(Collector):
     def __init__(self, orchestrator: "Orchestrator", adapter: Any, config: Dict[str, Any]):
         super().__init__(orchestrator, adapter, config)
         self.interval_seconds = self.config.get("interval_seconds", 5)
+        if docker is None:
+            logger.warning("Docker SDK is not installed; ContainerCollector is disabled.")
+            self.docker_client = None
+            return
         try:
             self.docker_client = docker.from_env()
         except DockerException as e:

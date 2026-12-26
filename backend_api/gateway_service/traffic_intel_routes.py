@@ -452,10 +452,21 @@ async def replay_offline_logs_route(
 
     if "lines_by_source" in body:
         lbs = body.get("lines_by_source")
-        if not isinstance(lbs, dict) or not any(isinstance(v, list) and v for v in lbs.values()):
-            raise HTTPException(status_code=422, detail="'lines_by_source' must be a non-empty mapping of source to line arrays.")
+        if (
+            not isinstance(lbs, dict)
+            or not lbs
+            or not all(isinstance(v, list) and all(isinstance(item, str) for item in v) for v in lbs.values())
+            or not any(len(v) > 0 for v in lbs.values())
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="'lines_by_source' must be a non-empty mapping of source to line arrays.",
+            )
         hmac_key = os.getenv("PHANTOMNET_ACCOUNT_TOKEN_HMAC_KEY") or None
-        parsed = ingest_unified_offline_lines(lbs, tenant_id=tid, hmac_key=hmac_key)
+        try:
+            parsed = ingest_unified_offline_lines(lbs, tenant_id=tid, hmac_key=hmac_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         from backend_api.traffic_intel.models import SyntheticTrafficEventInput
 
         input_events = [
@@ -476,12 +487,15 @@ async def replay_offline_logs_route(
         ]
         ingested = []
         if input_events:
-            ingested = await ingest_synthetic_events(
-                db,
-                tenant_id=tid,
-                raw_events=input_events,
-                actor=actor,
-            )
+            try:
+                ingested = await ingest_synthetic_events(
+                    db,
+                    tenant_id=tid,
+                    raw_events=input_events,
+                    actor=actor,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             await db.commit()
         return success_response(
             data={
@@ -490,10 +504,12 @@ async def replay_offline_logs_route(
                 "enforcement_enabled": False,
                 "enforcement_executed": False,
                 "is_simulated": True,
+                "can_self_approve": False,
                 "accepted_count": len(ingested),
                 "deduplicated_count": parsed["deduplicated_count"],
                 "rejected_count": parsed["skipped_count"],
                 "skipped_count": parsed["skipped_count"],
+                "skipped_reasons": parsed["skipped_reasons"],
                 "source_counts": parsed["source_counts"],
                 "password_spraying_pseudonymization": parsed["password_spraying_pseudonymization"],
                 "rejected": [],

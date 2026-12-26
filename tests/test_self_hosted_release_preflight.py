@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +50,50 @@ def _fake_docker(bin_dir: Path) -> None:
     docker.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
 
 
+def _windows_posix_bash_available(probe_dir: Path) -> str | None:
+    """Return bash path on Windows only if it supports POSIX 0o600/0o640 mode semantics."""
+    bash = shutil.which("bash")
+    if not bash:
+        return None
+    probe_file = probe_dir / ".posix_mode_probe"
+    probe_file.write_text("probe\n", encoding="utf-8")
+    try:
+        probe_posix = probe_file.as_posix()
+        check = subprocess.run(
+            [
+                bash,
+                "-c",
+                f'chmod 600 "{probe_posix}" && [ "$(stat -c \'%a\' "{probe_posix}")" = "600" ] '
+                f'&& chmod 640 "{probe_posix}" && [ "$(stat -c \'%a\' "{probe_posix}")" = "640" ]',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check.returncode == 0:
+            return bash
+    except OSError:
+        return None
+    finally:
+        probe_file.unlink(missing_ok=True)
+    return None
+
+
 def _run(env_file: Path, bin_dir: Path) -> subprocess.CompletedProcess[str]:
+    if os.name == "nt":
+        bash = _windows_posix_bash_available(env_file.parent)
+        if bash is None:
+            pytest.skip("POSIX bash and file-mode semantics required for preflight shell script")
+        environment = os.environ | {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        return subprocess.run(
+            [bash, SCRIPT.as_posix(), env_file.as_posix()],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
     environment = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
     return subprocess.run(
         [str(SCRIPT), str(env_file)],

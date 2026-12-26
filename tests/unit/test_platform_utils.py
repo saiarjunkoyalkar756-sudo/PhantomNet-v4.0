@@ -67,18 +67,18 @@ class TestPlatformUtils:
     def test_detect_os_type_unknown(self):
         assert _detect_os_type() == OS_UNKNOWN
     
-    @patch('os.geteuid', MagicMock(return_value=0))
+    @patch('os.geteuid', MagicMock(return_value=0), create=True)
     @patch('shared.platform_utils.CURRENT_OS_TYPE', OS_LINUX)
     def test_is_root_user_linux(self):
         assert _is_root_user() == True
 
-    @patch('os.geteuid', MagicMock(return_value=1000))
+    @patch('os.geteuid', MagicMock(return_value=1000), create=True)
     @patch('shared.platform_utils.CURRENT_OS_TYPE', OS_LINUX)
     def test_is_not_root_user_linux(self):
         assert _is_root_user() == False
     
     @patch('shared.platform_utils.CURRENT_OS_TYPE', OS_WINDOWS)
-    @patch('os.getuid', side_effect=AttributeError)
+    @patch('os.getuid', side_effect=AttributeError, create=True)
     def test_is_admin_user_windows(self, mock_getuid):
         mock_ctypes = MagicMock()
         mock_ctypes.windll.shell32.IsUserAnAdmin.return_value = 1
@@ -86,7 +86,7 @@ class TestPlatformUtils:
             assert _is_root_user() == True
 
     @patch('shared.platform_utils.CURRENT_OS_TYPE', OS_WINDOWS)
-    @patch('os.getuid', side_effect=AttributeError)
+    @patch('os.getuid', side_effect=AttributeError, create=True)
     def test_is_not_admin_user_windows(self, mock_getuid):
         mock_ctypes = MagicMock()
         mock_ctypes.windll.shell32.IsUserAnAdmin.return_value = 0
