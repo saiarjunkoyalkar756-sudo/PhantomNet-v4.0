@@ -33,3 +33,15 @@
 ## Next
 1. Watch the 5 GitHub Actions workflows above to green and paste their exact run URLs here.
 2. Complete `docs/GO_LIVE_MANUAL_STEPS.md` and capture screenshots/GIF/benchmarks.
+
+## T17-diagnosis (2026-12-27)
+Note: `gh` CLI is not installed on Windows or WSL, so diagnosis was performed directly against git index modes, EOL metadata, and workflow YAML.
+
+- **Primary root cause (all 3 failing runs — `release.yml` 51913808425, `security-invariants.yml` 51916905796, `verify-install.yml` 51916905792):**
+  - `git ls-files --stage` shows **`100644` (non-executable)** on `install.sh`, `update.sh`, `backup.sh`, `scripts/release_preflight.sh`, `scripts/capture_screenshots.sh`, and 6 other `.sh` files because they were committed from Windows without `+x`.
+  - On Linux `ubuntu-latest` runners, `bash -n install.sh` passes, then **`./install.sh --dry-run`** / **`./install.sh --allow-root`** exits immediately (~3s) with `Permission denied` (exit `126`).
+- **Secondary checks:**
+  - (a) CRLF: `i/lf` in git index for `install.sh`, `update.sh`, `backup.sh`, `phantomnet-cli`, but **no `.gitattributes`** exists and `core.autocrlf=true`; 5 older scripts show `w/crlf` in working tree (`scripts/install_sensor_agent.sh`, `scripts/preflight_self_hosted_release.sh`, `scripts/run_docker_recovery_validation.sh`, `scripts/run_docker_topology_validation.sh`, `scripts/run_docker_wazuh_governed_response_dry_run.sh`). Fix: add `.gitattributes` enforcing `eol=lf`.
+  - (b) `release.yml` `fresh-install-smoke`: Ubuntu runner includes Docker, but `attest-and-sbom` omitted `syft-sbom.json` from `upload-artifact` and did not lowercase GHCR owner or publish assets onto the GitHub Release page for `verify-release.yml`.
+  - (c) `release.yml` has `workflow_dispatch:` trigger, so after pushing fixes to `main` we can dispatch it or cut `v0.1.1` (leaving pushed tag `v0.1.0` untouched).
+  - (d) Commits `2e716c2`/`6c4aa64` added no shell scripts; the failure was already present on `install.sh` (`100644`).
