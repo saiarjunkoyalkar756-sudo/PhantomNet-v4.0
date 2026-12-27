@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+### Fixed
+- **Fresh-install CI fix (`a610d9a`):** Added `.gitattributes` enforcing `eol=lf` on `*.sh` and `phantomnet-cli`, and set executable `+x` (`100755`) bits on all shell scripts so Linux runners can execute `./install.sh`, `./update.sh`, and `./backup.sh` directly.
+- **Release artifact fix (`4a23509`):** Included `syft-sbom.json` in `release.yml` uploaded artifacts and added GitHub Release asset publishing (`sbom.json`, `syft-sbom.json`, `SHA256SUMS`) on tag push.
+- **npm audit CI fix:** Resolved `semver` moderate ReDoS (`GHSA-rfgr-cjwv-66j6`) in `dashboard_frontend` and `es-toolkit` high template injection (`GHSA-mc5p-3gj7-h877`) + `semver` in `phantomnet-website`.
+
+> **Release history note:** The `v0.1.0` tag exists on `origin` (`184f6a5`) but was never published with release assets; **`v0.1.1` is the first published release.**
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

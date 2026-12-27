@@ -45,3 +45,12 @@ Note: `gh` CLI is not installed on Windows or WSL, so diagnosis was performed di
   - (b) `release.yml` `fresh-install-smoke`: Ubuntu runner includes Docker, but `attest-and-sbom` omitted `syft-sbom.json` from `upload-artifact` and did not lowercase GHCR owner or publish assets onto the GitHub Release page for `verify-release.yml`.
   - (c) `release.yml` has `workflow_dispatch:` trigger, so after pushing fixes to `main` we can dispatch it or cut `v0.1.1` (leaving pushed tag `v0.1.0` untouched).
   - (d) Commits `2e716c2`/`6c4aa64` added no shell scripts; the failure was already present on `install.sh` (`100644`).
+
+## T18-diagnosis (2026-12-27)
+Note: `gh` CLI is not installed on Windows or WSL, so diagnosis was performed by running the exact `ci.yml` audit/quality checks locally.
+
+- **Confirmed `ci.yml` red causes (`npm audit --audit-level=low`):**
+  1. `dashboard_frontend`: `semver 6.0.0 - 6.3.1` (moderate, `GHSA-rfgr-cjwv-66j6`, ReDoS in range parsing) — **exit `1`** → fixed via `npm audit fix` (**exit `0`, 0 vulnerabilities**).
+  2. `phantomnet-website`: `es-toolkit >=1.26.0 <1.53.1` (high, `GHSA-mc5p-3gj7-h877`) + `semver` (moderate, `GHSA-rfgr-cjwv-66j6`) — **exit `1`** → `npm audit fix` applied.
+- **2 Critical GitHub Dependabot alerts:** `gh` CLI unavailable locally; cannot inspect exact Python/GH Dependabot CVEs from this terminal. Owner should open `https://github.com/saiarjunkoyalkar756-sudo/PhantomNet-v4.0/security/dependabot` and paste the 2 critical CVEs for immediate patch/accepted-risk triage.
+- **Release status:** `v0.1.0` tag (`184f6a5`) left untouched. Prepared `v0.1.1` changelog cut, `RELEASE_NOTES_v0.1.1.md`, preflight verification, and signed tag push.
